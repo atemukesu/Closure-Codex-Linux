@@ -83,6 +83,9 @@ export function createState(deps) {
     const now = Date.now()
     const newTurn = (s.turnStartSeq ?? 0) > (prev?.turnStartSeq ?? 0)
     const active = s.work?.active ?? Boolean(layers.work)
+    const ended = prev && s.turnEnd?.seq > (prev.turnEnd?.seq ?? 0)
+    const codexEnd = ended && s.turnEnd.host === 'codex' && !active
+    deps.syncTask?.(s.work, codexEnd ? s.turnEnd.kind : null, focusChanged)
     const quotaIsLow = s.closureCompanion?.quota?.some(({ remaining }) => remaining <= 10)
     if (s.closureCompanion) {
       if (active) {
@@ -142,6 +145,7 @@ export function createState(deps) {
         (inputScene === 'question' || inputScene === 'answer') && deps.showDialogue(inputScene)
       if (curTurnEnd > prevTurnEnd) {
         if (kind === 'completed') {
+          if (deps.syncTask && codexEnd) playOverlay('Happy')
           if (canSpeak && !inputSpoken) {
             if (s.closureCompanion) deps.showDialogue('completion')
             else if (!layers.overlay) showBubble()

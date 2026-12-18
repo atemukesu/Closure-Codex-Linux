@@ -119,6 +119,46 @@ export function createBubble(deps) {
   const nextVoice = createVoiceRotation()
   var bubbleMode = 'info'
 
+  // A task stays underneath transient dialogue and quota requests. Refresh
+  // the contents in place so polling never replays the pop-in or the voice.
+  let task = null
+  const actionNames = {
+    commandExecution: '执行命令', fileChange: '修改文件', webSearch: '搜索网页',
+    mcpToolCall: '调用工具', imageView: '查看图片', imageGeneration: '生成图片',
+    contextCompaction: '整理上下文',
+  }
+
+  function syncTask(work, end, focusChanged) {
+    const info = work?.active && work.codex
+    if (info) {
+      const status = info.waiting ? '等你回复' : work.mode === 'outputting' ? '正在回复' : '思考中'
+      const seconds = Math.max(0, Math.floor((Date.now() - info.startedAt) / 1000))
+      const elapsed = info.startedAt ? '  ' + Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒' : ''
+      const lines = ['Codex ' + status + elapsed]
+      const action = actionNames[info.action]
+      const { note, detail } = info.progress || {}
+      if (note) lines.push(note)
+      if (detail?.label) {
+        const prefix = detail.running ? '进行中' : detail.failed ? '失败' : '最近'
+        lines.push(prefix + ' · ' + detail.label)
+      } else if (action && info.count > 0) {
+        lines.push('最近操作 #' + info.count + '  ' + action)
+      }
+      task = { lines, color: info.waiting ? '#fff0be' : '#daf2ff' }
+    } else if (end) {
+      const label = end === 'completed' ? '本轮已完成' : end === 'error' ? '本轮出错' : '本轮已中断'
+      task = { lines: ['Codex ' + label], until: Date.now() + 8000,
+        color: end === 'completed' ? '#d6f8df' : '#ffdedc' }
+    } else if (focusChanged || !task?.until || Date.now() >= task.until) {
+      task = null
+    }
+    if (!task) {
+      if (bubbleShown && bubbleMode === 'task') hideBubble()
+    } else if (!bubbleShown && !document.hidden && settings.bubble) {
+      showBubble(null, null, '', 'task')
+    }
+  }
+
   function ensureFont() {
     if (fontLoad) return
     fontLoad = loadPetFont().then(function () {
@@ -277,7 +317,8 @@ export function createBubble(deps) {
       Math.max(8, (tailCenterX || w / 2) - TAIL_W / 2),
       w - TAIL_W - 8,
     ))
-    var key = [w, h, tailX, !!tailUp, BUBBLE_CORNER, TAIL_W, TAIL_H].join(':')
+    const fill = task && bubbleMode !== 'quota' ? task.color : '#ffffff'
+    var key = [fill, w, h, tailX, !!tailUp, BUBBLE_CORNER, TAIL_W, TAIL_H].join(':')
     if (key === bubbleFrameKey) return
     bubbleFrameKey = key
     bubbleSvg.setAttribute('width', String(w + 6))
@@ -285,7 +326,7 @@ export function createBubble(deps) {
     bubbleSvg.setAttribute('viewBox', `0 0 ${w + 6} ${h + 6}`)
     bubbleSvg.innerHTML =
       '<path d="' + bubblePath(w, h, tailX, tailUp) + '" fill="#000" fill-opacity=".32" transform="translate(3,3)"/>' +
-      '<path d="' + bubblePath(w, h, tailX, tailUp) + '" fill="#ffffff" stroke="#20232a" stroke-width="2"/>'
+      '<path d="' + bubblePath(w, h, tailX, tailUp) + '" fill="' + fill + '" stroke="#20232a" stroke-width="2"/>'
 
   }
 
@@ -307,7 +348,7 @@ export function createBubble(deps) {
   function bubbleLines() {
     // 事件反馈期间**只显示反馈内容**，不掺余额/花费/峰谷
     if (bubbleEventText && Date.now() < bubbleEventUntil) {
-      return interactionText ? [bubbleEventText, interactionText] : [bubbleEventText]
+      return [...(task?.lines || []), bubbleEventText, interactionText].filter(Boolean)
     }
     var lines = []
     var s = getState()
@@ -315,6 +356,7 @@ export function createBubble(deps) {
       const usage = quotaLines(s)
       return usage.length ? usage : ['还没有连接应用，请在右键菜单开启联动。']
     }
+    if (task) return interactionText ? [...task.lines, interactionText] : task.lines
     if (interactionText) return [interactionText]
     if (s?.closureCompanion) return lines
     var b = s && s.balance
@@ -453,7 +495,7 @@ export function createBubble(deps) {
   function showBubble(eventText, eventMs, clickedLine = '', mode = 'info') {
     if (!settings.bubble) return
     taskDialogueShown = false
-    audio.stopVoice()
+    if (mode !== 'task') audio.stopVoice()
     ensureFont()
     var wasVisible = bubbleShown
     interactionText = clickedLine
@@ -476,7 +518,7 @@ export function createBubble(deps) {
     var hideIn = bubbleMode === 'event'
       ? Math.max(700, bubbleEventUntil - Date.now())
       : BUBBLE_HIDE_MS
-    scheduleHide(hideIn)
+    if (bubbleMode !== 'task') scheduleHide(hideIn)
     if (!bubbleTickTimer) {
       bubbleTickTimer = setInterval(function () {
         if (!bubbleShown) {
@@ -519,6 +561,6 @@ export function createBubble(deps) {
   }
 
   ensureFont()
-  return { show: showBubble, showDialogue, showQuota: showQuota, showInteraction: showInteraction, refresh: refreshBubble, follow: followBubble, hide: hideBubble,
+  return { show: showBubble, syncTask, showDialogue, showQuota: showQuota, showInteraction: showInteraction, refresh: refreshBubble, follow: followBubble, hide: hideBubble,
     hideDialogue: () => { if (bubbleMode !== 'quota') hideBubble() }, dispose: dispose, isShown: function () { return bubbleShown } }
 }

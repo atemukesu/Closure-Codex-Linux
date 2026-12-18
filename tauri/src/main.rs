@@ -4,13 +4,19 @@ mod antigravity;
 mod audio;
 mod codex;
 mod cursor;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod install;
 mod launch;
 mod linked;
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+mod platform;
+#[cfg(target_os = "linux")]
+mod preview;
 mod settings;
 #[cfg(test)]
 mod tests;
-mod windows;
 mod workbuddy;
 
 use std::{
@@ -45,6 +51,28 @@ struct Ready(AtomicBool);
 #[derive(Default)]
 struct TrayReveal(AtomicBool);
 
+fn show_pet(window: &WebviewWindow) -> tauri::Result<()> {
+    window.show()?;
+    #[cfg(target_os = "linux")]
+    {
+        // GTK can replace the initial state on map. Restore the hints and
+        // also notify the window manager about the now mapped window.
+        window
+            .state::<platform::Overlay>()
+            .tray_only()
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        window.set_skip_taskbar(true)?;
+    }
+    Ok(())
+}
+
+fn hide_pet(window: &WebviewWindow) -> tauri::Result<()> {
+    window.hide()?;
+    #[cfg(target_os = "linux")]
+    window.state::<platform::Overlay>().clear_pet();
+    Ok(())
+}
+
 fn reveal_pet(app: &AppHandle) {
     let Some(window) = app.get_webview_window("pet") else {
         return;
@@ -58,14 +86,14 @@ fn reveal_pet(app: &AppHandle) {
         let _ = window.set_size(monitor.work_area().size);
     }
     if app.state::<Ready>().0.load(Ordering::Acquire) {
-        let _ = window.show();
+        let _ = show_pet(&window);
     }
 }
 
 fn tray_action(app: &AppHandle, id: &str) {
     match id {
         "show-pet" => reveal_pet(app),
-        "quit-pet" => app.exit(0),
+        "quit-pet" => quit(app.clone()),
         _ => {}
     }
 }
@@ -95,12 +123,13 @@ fn frontend_ready(
     ready: State<'_, Ready>,
     runtime: State<'_, Runtime>,
 ) -> Result<(), String> {
+    #[cfg(windows)]
     window
         .set_ignore_cursor_events(true)
         .map_err(|error| error.to_string())?;
     ready.0.store(true, Ordering::Release);
     if runtime.test || runtime.get().show_outside_codex {
-        window.show().map_err(|error| error.to_string())?;
+        show_pet(&window).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -162,6 +191,9 @@ async fn launch_agent(agent: launch::Agent, app: AppHandle) -> Result<Value, Str
     let theme_enabled = runtime.get().theme_enabled;
     if !runtime.test {
         let launcher = app.clone();
+        #[cfg(target_os = "linux")]
+        let owner = 0;
+        #[cfg(windows)]
         let owner = app
             .get_webview_window("pet")
             .and_then(|w| w.hwnd().ok())
@@ -178,6 +210,53 @@ async fn launch_agent(agent: launch::Agent, app: AppHandle) -> Result<Value, Str
     let mut result = settings_value(&runtime, &app.state::<Hub>());
     result["ok"] = json!(true);
     Ok(result)
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn smoke_preview(
+    overlay: State<'_, platform::Overlay>,
+    options: State<'_, Options>,
+) -> Result<Option<(i32, u32, u64)>, String> {
+    if !options.smoke {
+        return Err("Window inspection requires smoke mode.".into());
+    }
+    overlay.inspect_preview().map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn drag_preview(
+    overlay: State<'_, platform::Overlay>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => overlay.drag(bytes).map_err(|e| e.to_string()),
+        _ => Err("expected drag bitmap".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn clip_overlay(
+    overlay: State<'_, platform::Overlay>,
+    spans: Vec<(i16, i16, u16, u16)>,
+    interactive: usize,
+) -> Result<(), String> {
+    overlay.clip(spans, interactive).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn smoke_cursor_passthrough(
+    overlay: State<'_, platform::Overlay>,
+    point: (i32, i32),
+    options: State<'_, Options>,
+) -> Result<bool, String> {
+    if !options.smoke {
+        return Err("Window inspection requires smoke mode.".into());
+    }
+    overlay.passing_through(point).map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -213,7 +292,7 @@ fn smoke_result(app: AppHandle, options: State<'_, Options>, message: Option<Str
             app.exit(1);
         } else {
             let window = app.get_webview_window("pet").unwrap();
-            if app.tray_by_id("pet").is_none() || window.hide().is_err() {
+            if app.tray_by_id("pet").is_none() || hide_pet(&window).is_err() {
                 eprintln!("Could not prepare hidden pet for the tray test");
                 app.exit(1);
                 return;
@@ -226,6 +305,16 @@ fn smoke_result(app: AppHandle, options: State<'_, Options>, message: Option<Str
                 app.exit(1);
                 return;
             }
+            #[cfg(target_os = "linux")]
+            if !app
+                .state::<platform::Overlay>()
+                .skips_taskbar()
+                .unwrap_or(false)
+            {
+                eprintln!("Tray reveal lost skip-taskbar state");
+                app.exit(1);
+                return;
+            }
             println!("Tauri companion smoke passed");
             tray_action(&app, "quit-pet");
         }
@@ -234,12 +323,24 @@ fn smoke_result(app: AppHandle, options: State<'_, Options>, message: Option<Str
 
 #[tauri::command]
 fn quit(app: AppHandle) {
-    app.exit(0);
+    // Let the current IPC response and any pending X11 layout changes finish
+    // before CEF starts destroying its native child window.
+    thread::spawn(move || {
+        if let Some(window) = app.get_webview_window("pet") {
+            let _ = hide_pet(&window);
+        }
+        thread::sleep(Duration::from_millis(150));
+        app.exit(0);
+    });
 }
 
 fn create_window(app: &AppHandle, options: &Options) -> tauri::Result<()> {
+    use tauri_runtime_cef::WebviewWindowBuilderCefExt;
+    let smoke = options.smoke;
     let runtime = app.state::<Runtime>();
     let mut page = format!("index.html?codexLinked={}", runtime.get().linked());
+    #[cfg(target_os = "linux")]
+    page.push_str("&linux=1");
     if options.smoke {
         page.push_str("&smoke=1");
     }
@@ -253,49 +354,35 @@ fn create_window(app: &AppHandle, options: &Options) -> tauri::Result<()> {
         .focusable(false)
         .decorations(false)
         .shadow(false)
-        .resizable(false)
+        .resizable(cfg!(target_os = "linux"))
         .skip_taskbar(true)
         .always_on_top(true)
         .transparent(true)
         .use_https_scheme(true)
+        .on_web_resource_request(|request, response| {
+            // CEF injects the IPC bootstrap into responses inferred as HTML.
+            use tauri::http::header::{HeaderValue, CONTENT_TYPE};
+            let mime = match request.uri().path() {
+                path if path.ends_with(".atlas") => "text/plain",
+                "/dsh-closure/config" => "application/json",
+                _ => return,
+            };
+            response
+                .headers_mut()
+                .insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+        })
+        .on_console_message(move |msg| {
+            if smoke {
+                eprintln!("CEF {}:{} {}", msg.source, msg.line, msg.message);
+            }
+        })
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .on_navigation(|url| url.scheme() == "https" && url.host_str() == Some("tauri.localhost"))
-        .data_directory(options.profile.join("webview"))
         .build()?;
-    if !options.smoke {
-        let recover = window.clone();
-        window.with_webview(move |view| {
-            use webview2_com::ProcessFailedEventHandler;
-            let result = unsafe { view.controller().CoreWebView2() }.and_then(|webview| {
-                let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
-                    use webview2_com::Microsoft::Web::WebView2::Win32::{
-                        COREWEBVIEW2_PROCESS_FAILED_KIND,
-                        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-                        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
-                        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
-                    };
-                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-                    if args.is_some_and(|args| unsafe { args.ProcessFailedKind(&mut kind) }.is_ok())
-                        && matches!(
-                            kind,
-                            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
-                                | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
-                                | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE
-                        )
-                    {
-                        let _ = recover.set_ignore_cursor_events(true);
-                        recover.app_handle().exit(1);
-                    }
-                    Ok(())
-                }));
-                let mut token = 0;
-                unsafe { webview.add_ProcessFailed(&handler, &mut token) }
-            });
-            if let Err(error) = result {
-                eprintln!("WebView2 ProcessFailed registration: {error}");
-            }
-        })?;
-    }
+
+    #[cfg(target_os = "linux")]
+    app.manage(platform::Overlay::new(&window).map_err(|e| std::io::Error::other(e.to_string()))?);
+
     if options.smoke {
         window.set_position(PhysicalPosition::new(-30_000, -30_000))?;
         window.set_size(PhysicalSize::new(900, 620))?;
@@ -345,6 +432,13 @@ fn start_runtime(app: &AppHandle, local: &Path) {
             thread::sleep(Duration::from_secs(1));
         }
     });
+    if cfg!(windows) {
+        start_other_integrations(app, local);
+    }
+    track_window(app);
+}
+
+fn start_other_integrations(app: &AppHandle, local: &Path) {
     let dsh_app = app.clone();
     let dsh_local = local.to_path_buf();
     thread::spawn(move || {
@@ -430,6 +524,9 @@ fn start_runtime(app: &AppHandle, local: &Path) {
             }
         });
     }
+}
+
+fn track_window(app: &AppHandle) {
     let window = app.get_webview_window("pet").unwrap();
     thread::spawn(move || {
         let mut last = None;
@@ -441,7 +538,7 @@ fn start_runtime(app: &AppHandle, local: &Path) {
                 let foreground = if settings.show_outside_codex {
                     None
                 } else {
-                    windows::foreground_bounds(settings, &window.state::<Installs>())
+                    platform::foreground_bounds(settings, &window.state::<Installs>())
                 };
                 if settings.show_outside_codex || foreground.is_some() {
                     reveal.0.store(false, Ordering::Release);
@@ -465,10 +562,10 @@ fn start_runtime(app: &AppHandle, local: &Path) {
                         let _ = window.set_size(PhysicalSize::new(width, height));
                     }
                     if !visible {
-                        let _ = window.show();
+                        let _ = show_pet(&window);
                     }
                 } else if visible {
-                    let _ = window.hide();
+                    let _ = hide_pet(&window);
                 }
                 last = target;
             }
@@ -481,6 +578,7 @@ fn start_runtime(app: &AppHandle, local: &Path) {
     });
 }
 
+#[tauri_runtime_cef::cef_entry_point]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
@@ -489,30 +587,37 @@ fn main() {
             .find(|pair| pair[0] == flag)
             .map(|pair| PathBuf::from(&pair[1]))
     };
+    #[cfg(target_os = "linux")]
+    let local = platform::data_home();
+    #[cfg(windows)]
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
+    #[cfg(windows)]
     if !has("--smoke") && !has("--worker") {
-        let result = windows::supervise(&args);
+        let result = platform::supervise(&args);
         if matches!(result, Ok(1)) {
-            windows::show_error(
-                "桌宠多次异常退出。请确认系统已安装 Microsoft Edge WebView2 Runtime。",
-            );
+            platform::show_error("桌宠多次异常退出。请确认系统已安装 CEF 运行库。");
         }
-        windows::finish(result);
+        platform::finish(result);
     }
     let options = Options {
         smoke: has("--smoke"),
         canvas: has("--canvas"),
-        profile: argument("--profile").unwrap_or_else(|| {
-            if has("--smoke") {
-                std::env::temp_dir().join(format!("closure-tauri-runtime-{}", std::process::id()))
-            } else {
-                local.join("ClosureCompanionTauri")
-            }
-        }),
+        profile: argument("--profile")
+            .map(|p| std::path::absolute(p).expect("resolve profile directory"))
+            .unwrap_or_else(|| {
+                if has("--smoke") {
+                    std::env::temp_dir()
+                        .join(format!("closure-tauri-runtime-{}", std::process::id()))
+                } else {
+                    local.join("ClosureCompanionTauri")
+                }
+            }),
     };
-    let mut builder = tauri::Builder::default();
+    let mut builder = tauri::Builder::default().runtime(
+        tauri_runtime_cef::Cef::default().root_cache_path(options.profile.join("webview")),
+    );
     if !options.smoke {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             reveal_pet(app)
@@ -535,7 +640,7 @@ fn main() {
                     if options.smoke {
                         eprintln!("Closure profile: {error}");
                     } else {
-                        windows::show_error(&format!("桌宠配置读取失败：{error}"));
+                        platform::show_error(&format!("桌宠配置读取失败：{error}"));
                     }
                     std::process::exit(2);
                 }
@@ -561,11 +666,31 @@ fn main() {
             audio::stop_voice,
             audio::voice_volume,
             smoke_result,
-            #[cfg(windows)]
+            #[cfg(target_os = "linux")]
+            clip_overlay,
+            #[cfg(target_os = "linux")]
+            drag_preview,
+            #[cfg(target_os = "linux")]
+            smoke_preview,
             smoke_cursor_passthrough,
             quit,
         ])
         .build(tauri::generate_context!())
-        .expect("launch the Closure companion with Microsoft Edge WebView2");
-    std::process::exit(app.run_return(|_, _| {}));
+        .expect("launch the Closure companion with CEF");
+    // CEF may return zero even when a command requested a failure exit.
+    let status = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(0));
+    let requested = status.clone();
+    let code = app.run_return(move |_, event| {
+        if let tauri::RunEvent::ExitRequested {
+            code: Some(code), ..
+        } = event
+        {
+            requested.store(code, Ordering::Relaxed);
+        }
+    });
+    std::process::exit(if code == 0 {
+        status.load(Ordering::Relaxed)
+    } else {
+        code
+    });
 }

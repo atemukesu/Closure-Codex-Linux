@@ -78,10 +78,14 @@ impl Hub {
                 .enumerate()
                 .filter(|(index, _)| enabled(settings, *index))
                 .map(|(index, host)| {
-                    (
-                        HOSTS[index].into(),
-                        json!({"status": if host.connected { "connected" } else { "waiting" }}),
-                    )
+                    let status = if host.connected {
+                        "connected"
+                    } else if host.account["taskFeedUnavailable"] == true {
+                        "unavailable"
+                    } else {
+                        "waiting"
+                    };
+                    (HOSTS[index].into(), json!({"status":status}))
                 })
                 .collect(),
         )

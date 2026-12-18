@@ -9,7 +9,9 @@ function check(value, message) {
 export async function smoke(pet, parameters, untouchedAtLoad) {
   const invoke = window.__TAURI__.core.invoke
   const saved = await invoke('runtime_settings')
-  for (const key of ['themeEnabled', 'codexLinked', 'dshLinked', 'workbuddyLinked', 'antigravityLinked', 'showOutsideCodex', 'startAtLogin']) {
+  const agents = [['codex', 'Codex']]
+  if (!parameters.has('linux')) agents.push(['dsh', 'DSH'], ['workbuddy', 'WorkBuddy'], ['antigravity', 'Antigravity'])
+  for (const key of ['themeEnabled', ...agents.map(([agent]) => agent + 'Linked'), 'showOutsideCodex', 'startAtLogin']) {
     const enabled = !saved[key]
     check((await invoke('set_runtime_setting', { key, enabled })).ok, 'Runtime toggle did not save: ' + key)
     check((await invoke('runtime_settings'))[key] === enabled, 'Runtime toggle did not update: ' + key)
@@ -20,6 +22,13 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
   check(pet.debug.mode === (parameters.has('canvas') ? 'canvas' : 'gl'), 'Incorrect renderer')
   const frames = pet.debug.frames
   await sleep(300)
+  if (parameters.has('linux')) {
+    await checkLinuxDrag(pet, invoke)
+    for (const [mode, animation] of [['thinking', 'Special_B'], ['outputting', 'Talk'], ['idle', null]]) {
+      pet.applyState({ ...state, work: { active: mode !== 'idle', mode } })
+      check(pet.layers.work === animation, 'Wrong pet animation for Codex ' + mode)
+    }
+  }
   check(pet.debug.frames > frames && pet.debug.hitMask.ready, 'Animation or hit mask did not start')
   pet.showBubble('博士，当然能用免单券摇奖！', 1000)
   const glyphs = await document.fonts.load('24px FusionPixel12', '然券摇奖')
@@ -30,15 +39,18 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
   pet.openPanel()
   const panel = document.getElementById('dsh-closure-pet-settings')
   check(panel && getComputedStyle(panel).display === 'block' && panel.textContent.includes('退出桌宠'), 'Settings panel is unavailable')
+  if (parameters.has('linux')) {
+    const rect = panel.getBoundingClientRect()
+    await waitForInput(invoke, rect.left + 20, rect.top + 20)
+  }
   check(panel.firstElementChild?.querySelector('input[aria-label="启用主题"][type="checkbox"]'), 'Missing theme switch at the top of the menu')
   check(![...panel.querySelectorAll('summary')].some(element => element.textContent === '恢复原外观'), 'Old appearance restore menu is still present')
-  check(panel.querySelector('input[aria-label="WorkBuddy 联动"][type="checkbox"]'), 'WorkBuddy linkage toggle is unavailable')
-  check(panel.querySelector('input[aria-label="Antigravity 联动"][type="checkbox"]'), 'Antigravity linkage toggle is unavailable')
+  for (const [, name] of agents) check(panel.querySelector(`input[aria-label="${name} 联动"][type="checkbox"]`), name + ' linkage toggle is unavailable')
   check(!panel.querySelector('input[aria-label="工具失败提示"]'), 'Old tool failure setting is still present')
   check(panel.textContent.includes('中键点击桌宠查看'), 'Account balance hint is missing')
   const done = [...panel.querySelectorAll('button')].find(button => button.textContent === '完成')
   check(done, 'The settings Done button is unavailable')
-  for (const [agent, name] of [['codex', 'Codex'], ['dsh', 'DSH'], ['workbuddy', 'WorkBuddy'], ['antigravity', 'Antigravity']]) {
+  for (const [agent, name] of agents) {
     const status = panel.querySelector(`[data-agent-status="${agent}"]`)
     const launch = status?.nextElementSibling
     check(status?.textContent === name + '：等待连接' && launch?.getAttribute('aria-label') === '启动 ' + name,
@@ -120,6 +132,98 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
   const empty = middleClick()
   check(empty.includes('还没有连接应用') && !empty.includes('Token'), 'Middle click did not clear previous usage and show the empty state')
   pet.hideBubble()
+  if (parameters.has('linux')) {
+    const text = () => document.querySelector('#dsh-closure-pet-bubble > div')?.textContent
+    const codex = { startedAt: Date.now() - 61000, count: 3, action: 'fileChange' }
+    pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex } })
+    check(text()?.includes('思考中') && text().includes('1分') && text().includes('#3  修改文件'), 'Missing live Codex activity')
+    const progress = { note: '我在检查拖动时的画面。', detail: { label: '修改 bubble.js' } }
+    const update = () => pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex: { ...codex, progress } } })
+    update()
+    check(text().includes(progress.note) && text().includes('最近 · 修改 bubble.js'), 'Missing Codex progress note or filename')
+    progress.detail = { label: 'cargo test codex', running: true }
+    update()
+    check(text().includes('进行中 · cargo test codex') && !text().includes('bubble.js'), 'Missing current test target')
+    progress.detail = { label: 'cargo test codex', failed: true }
+    update()
+    check(text().includes('失败 · cargo test codex'), 'Missing failed test label')
+    pet.applyState({ ...state, work: { active: true, mode: 'outputting', codex } })
+    check(text().includes('正在回复'), 'Missing Codex output status')
+    pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex: { ...codex, waiting: true } } })
+    check(text().includes('等你回复'), 'Missing Codex question')
+    const focused = { ...state, closureCompanion: { ...state.closureCompanion, focusKey: 'chat' } }
+    pet.applyState({ ...focused, work: { active: true, mode: 'thinking', codex } })
+    pet.applyState({ ...focused, turnEnd: { seq: 1, kind: 'completed', host: 'codex' } })
+    check(text().includes('本轮已完成') && !text().includes('修改文件'), 'Missing Codex completion')
+    check(pet.layers.overlay === 'Happy', 'Missing completion celebration')
+    pet.applyState({ ...focused, turnEnd: { seq: 2, kind: 'interrupted', host: 'codex' } })
+    check(text().includes('本轮已中断'), 'Missing interrupted status')
+    pet.applyState({ ...focused, turnEnd: { seq: 3, kind: 'error', host: 'codex' } })
+    check(text().includes('本轮出错'), 'Missing failed status')
+    pet.applyState(state)
+  }
+}
+
+function passesThrough(invoke, x, y) {
+  return invoke('smoke_cursor_passthrough', { point: [x, y].map(v => Math.round(v * devicePixelRatio)) })
+}
+
+async function waitForInput(invoke, x, y) {
+  for (let i = 0; i < 40; i++) {
+    if (!await passesThrough(invoke, x, y)) return
+    await sleep(25)
+  }
+  throw new Error('Missing X11 input region at ' + x + ', ' + y)
+}
+
+async function checkLinuxDrag(pet, invoke) {
+  const canvas = document.querySelector('#dsh-closure-pet canvas')
+  const before = canvas.getBoundingClientRect()
+  const x = before.left + before.width / 2
+  const y = before.top + before.height / 2
+  check(pet.hitTest(x, y), 'Drag origin misses pet')
+  check(await passesThrough(invoke, 2, 2), 'Blank area intercepts input')
+  await waitForInput(invoke, x, y)
+  const send = (type, clientX) => window.closureCompanion.petPointer(
+    ['pointerdown', 'pointerup', 'pointermove'].indexOf(type), 1, clientX * devicePixelRatio, y * devicePixelRatio)
+  const preview = await invoke('smoke_preview')
+  const idle = new Set()
+  for (let i = 0; i < 30 && idle.size < 4; i++) {
+    await sleep(60)
+    const sample = await invoke('smoke_preview')
+    check(sample?.[1] === preview[1], 'Pet window changed during idle animation')
+    idle.add(sample[2])
+  }
+  check(idle.size >= 4, 'Pet stopped animating before drag')
+  send('pointerdown', x)
+  send('pointermove', x - 20)
+  const frames = new Set()
+  for (let i = 0; i < 30 && frames.size < 4; i++) {
+    send('pointermove', x - 20 - (i % 10) * 2)
+    await sleep(60)
+    const sample = await invoke('smoke_preview')
+    if (!sample) continue
+    check(sample[1] === preview[1], 'Drag window was recreated during animation')
+    frames.add(sample[2])
+  }
+  check(frames.size >= 4, 'Native drag preview stopped animating')
+  for (let i = 21; i <= 40; i++) send('pointermove', x - i)
+  const target = Math.round((before.left - 40) * devicePixelRatio)
+  let moved = false
+  for (let i = 0; i < 20; i++) {
+    await sleep(15)
+    const sample = await invoke('smoke_preview')
+    if (sample?.[1] === preview[1] && Math.abs(sample[0] - target) <= 1) {
+      moved = true
+      break
+    }
+  }
+  check(moved, 'Animated drag preview missed the last pointer position')
+  send('pointerup', x - 40)
+  await sleep(300)
+  check((await invoke('smoke_preview'))?.[1] === preview[1], 'Pet window changed after release')
+  check(Math.abs(canvas.getBoundingClientRect().left - before.left + 40) < 2, 'Short drag snapped back')
+  await waitForInput(invoke, x - 40, y)
 }
 
 export async function checkCursor(pet, { start, isPassingThrough, inspect }) {

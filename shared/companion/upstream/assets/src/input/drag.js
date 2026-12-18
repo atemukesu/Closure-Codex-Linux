@@ -99,6 +99,7 @@ export function createDrag(deps) {
   }
 
   function endDragLock() {
+    window.closureCompanion?.endPreview?.()
     document.documentElement.classList.remove('dshcl-dragging')
     for (var i = 0; i < BLOCK_EVENTS.length; i++) {
       window.removeEventListener(BLOCK_EVENTS[i], blockDragEvent, true)
@@ -129,6 +130,11 @@ export function createDrag(deps) {
     }
     // 命中桌宠：这一次按下归桌宠，先冻住页面，页面不能拿它去选区 / 拖图 / 点按钮
     beginDragLock(e)
+    // Keep receiving moves and the release when the pointer outruns the
+    // animated X11 window shape.
+    if (window.closureCompanion?.clipOverlay && e.isTrusted) {
+      document.documentElement.setPointerCapture(e.pointerId)
+    }
     var closedPanel = panelIsOpen()
     if (closedPanel) closePanel()
     drag = {
@@ -154,6 +160,7 @@ export function createDrag(deps) {
     }
     if (!drag.moved) return
     pet.pos = clampPos(drag.originX + dx, drag.originY + dy)
+    window.closureCompanion?.movePreview?.(pet.pos)
     applyPosition()
     followBubble()
   }, true)
@@ -190,6 +197,9 @@ export function createDrag(deps) {
 
   listen(window, 'pointerup', endDrag, true)
   listen(window, 'pointercancel', endDrag, true)
+  listen(window, 'lostpointercapture', function (e) {
+    if (drag && drag.pointerId === e.pointerId) cancelDrag()
+  }, true)
   listen(window, 'blur', cancelDrag)
 
   // 吞掉"按下桌宠 → 松手"之后浏览器合成的那一次 click：

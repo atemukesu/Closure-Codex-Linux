@@ -64,6 +64,7 @@ export function createPanel(deps) {
     }
 
     const agents = [['codex', 'Codex'], ['dsh', 'DSH'], ['workbuddy', 'WorkBuddy'], ['antigravity', 'Antigravity']]
+    if (new URLSearchParams(location.search).has('linux')) agents.splice(1)
     const runtimeControls = {}
     const agentRows = new Map()
     let busy = false
@@ -78,8 +79,9 @@ export function createPanel(deps) {
     function syncRuntime(value, announce = true) {
       for (const [key, input] of Object.entries(runtimeControls)) input.checked = value[key] === true
       for (const [agent, { name, status }] of agentRows) {
-        const connected = value.integrations?.[agent]?.status === 'connected'
-        status.textContent = name + '：' + (connected ? '已连接' : '等待连接')
+        const connection = value.integrations?.[agent]?.status
+        status.textContent = name + '：' + (connection === 'connected' ? '已连接'
+          : connection === 'unavailable' ? '已检测到，无法读取任务状态' : '等待连接')
       }
       if (announce) runtimeStatus.textContent = value.startupError || ''
     }

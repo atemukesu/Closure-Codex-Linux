@@ -261,6 +261,7 @@ import { createState } from './io/state.js'
       ctx2.setTransform(pet.canvasScale, 0, 0, -pet.canvasScale, pet.canvasTx, pet.canvasTy)
       ctx2.imageSmoothingEnabled = true
       try { pet.renderer.draw(pet.skeleton) } catch (err) { /* 单帧绘制失败不影响循环 */ }
+      window.closureCompanion?.clipOverlay?.(canvas)
       pet.frames++
       return
     }
@@ -270,6 +271,7 @@ import { createState } from './io/state.js'
     pet.renderer.begin()
     pet.renderer.drawSkeleton(pet.skeleton, false)
     pet.renderer.end()
+    window.closureCompanion?.clipOverlay?.(canvas)
     pet.frames++
   }
 
@@ -489,6 +491,7 @@ import { createState } from './io/state.js'
     layers: layers, playOverlay: playOverlay, syncAnimation: syncAnimation,
     showBubble: showBubble, hideDialogue: bubbleApi.hideDialogue, refreshBubble: refreshBubble, playSound: playSound,
     showDialogue: bubbleApi.showDialogue,
+    syncTask: window.closureCompanion?.clipOverlay ? bubbleApi.syncTask : undefined,
     resetActivity: () => { director.resetLocks(); pet.segment = null },
     scheduleStartup: scheduleStartup,
     settings: settings, saveSettings: saveSettings,
@@ -697,7 +700,8 @@ import { createState } from './io/state.js'
           }
         },
       }
-    } catch {
+    } catch (error) {
+      if (new URLSearchParams(location.search).has('smoke')) console.error(error.stack || error)
       fail()
     }
   })()

@@ -85,7 +85,8 @@ impl Runtime {
         let profile = match read_json::<Profile>(&pathname, 1024 * 1024) {
             Ok(profile) => profile,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let profile = Profile::default();
+                let mut profile = Profile::default();
+                profile.settings.codex_linked = cfg!(target_os = "linux") && !test;
                 write_json(&pathname, &profile)?;
                 profile
             }
@@ -95,7 +96,7 @@ impl Runtime {
                 Profile::default()
             }
         };
-        if !test && super::windows::set_startup(profile.settings.start_at_login).is_err() {
+        if !test && super::platform::set_startup(profile.settings.start_at_login).is_err() {
             notices.push("开机自启设置未生效，请在菜单中重试。");
         }
         Ok(Self {
@@ -126,12 +127,12 @@ impl Runtime {
         }
         let change_startup = !self.test && key == "startAtLogin";
         if change_startup {
-            super::windows::set_startup(enabled)?;
+            super::platform::set_startup(enabled)?;
         }
         profile.settings = next;
         if let Err(error) = write_json(&self.pathname, &*profile) {
             profile.settings = old;
-            if change_startup && super::windows::set_startup(old.start_at_login).is_err() {
+            if change_startup && super::platform::set_startup(old.start_at_login).is_err() {
                 *self.startup_error.lock().unwrap() = "开机自启状态恢复失败。".into();
             }
             return Err(error);

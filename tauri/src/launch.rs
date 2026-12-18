@@ -1,19 +1,18 @@
+use std::{fs, io::Write, path::Path};
+#[cfg(windows)]
 use std::{
-    fs,
-    io::{Read, Write},
-    path::Path,
+    io::Read,
     process::{Command, Output, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+use crate::install::Product;
 use serde::Deserialize;
 
-use crate::{
-    install::{Installs, Product},
-    windows,
-};
+use crate::{install::Installs, platform};
 
 macro_rules! theme_files {
     ($($path:literal),+ $(,)?) => {
@@ -62,9 +61,11 @@ const DSH_RUNTIME_FILES: &[(&str, &[u8])] = &[
     ),
 ];
 
+#[cfg(windows)]
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Runs a theme helper and collects its output, killing it once it outlives the timeout.
+#[cfg(windows)]
 fn run_within(command: &mut Command, timeout: Duration) -> std::io::Result<Option<Output>> {
     let mut child = command
         .stdin(Stdio::null())
@@ -131,6 +132,15 @@ impl Agent {
         theme_enabled: bool,
         owner: isize,
     ) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = owner;
+            if !matches!(self, Self::Codex) {
+                return Err("Linux 目前仅支持 Codex（ChatGPT）。".into());
+            }
+            return platform::launch_codex(&installs.local, theme_enabled);
+        }
+        #[cfg(windows)]
         self.theme(
             installs,
             if theme_enabled { "enable" } else { "link" },
@@ -138,6 +148,7 @@ impl Agent {
         )
     }
 
+    #[cfg(windows)]
     fn theme(self, installs: &Installs, mode: &str, owner: isize) -> Result<(), String> {
         let (name, script) = match self {
             Self::Codex => ("Codex", "codex/theme-launcher.cjs"),
@@ -148,7 +159,7 @@ impl Agent {
         let directory = installs.local.join("ClosureCompanionTauri/themes");
         install_theme_files(&directory)
             .map_err(|error| format!("桌宠内置主题写入失败（{error}）"))?;
-        let mut command = windows::command(Path::new("node.exe"));
+        let mut command = platform::command(Path::new("node.exe"));
         command
             .env_remove("NODE_OPTIONS")
             .arg(directory.join(script));
@@ -187,7 +198,7 @@ impl Agent {
         };
         if output.status.success() {
             if let Some(executable) = dsh_executable {
-                windows::show_application(&executable);
+                platform::show_application(&executable);
             }
             return Ok(());
         }
@@ -215,8 +226,12 @@ impl Agent {
     }
 }
 
-fn install_theme_files(directory: &Path) -> std::io::Result<()> {
+pub(crate) fn install_theme_files(directory: &Path) -> std::io::Result<()> {
     for (relative, contents) in THEME_FILES.iter().chain(DSH_RUNTIME_FILES) {
+        #[cfg(target_os = "linux")]
+        if !relative.starts_with("codex/") {
+            continue;
+        }
         let file = directory.join(relative);
         if fs::read(&file).is_ok_and(|current| current == *contents) {
             continue;
@@ -230,13 +245,13 @@ fn install_theme_files(directory: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
     #[test]
     fn helper_output_is_collected_and_slow_helpers_time_out() {
-        let mut quick = windows::command(Path::new("cmd.exe"));
+        let mut quick = platform::command(Path::new("cmd.exe"));
         quick.args(["/c", "echo ready"]);
         let output = run_within(&mut quick, LAUNCH_TIMEOUT)
             .unwrap()
@@ -244,7 +259,7 @@ mod tests {
         assert!(output.status.success());
         assert!(String::from_utf8_lossy(&output.stdout).contains("ready"));
 
-        let mut slow = windows::command(Path::new("cmd.exe"));
+        let mut slow = platform::command(Path::new("cmd.exe"));
         slow.args(["/c", "ping -n 20 127.0.0.1 >nul"]);
         let started = Instant::now();
         assert!(run_within(&mut slow, Duration::from_secs(1))

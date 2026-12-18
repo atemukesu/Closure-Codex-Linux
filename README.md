@@ -1,8 +1,55 @@
 # 可露希尔的 Codex
 
-可露希尔是一个 Windows 桌宠。你可以拖动她、点击互动，也可以让她跟随 Codex、WorkBuddy、DeepSeek Harness（DSH）和 Antigravity 的任务。右键菜单可启动客户端和加载深色主题，按下鼠标滚轮可查看已连接的官方账户额度及当前对话的 Token 用量。
+可露希尔是一个桌宠。此分支使用 Tauri 3 预发布版和 CEF，Linux 端支持 Codex（ChatGPT）桌面版。你可以拖动她、点击互动，也可以让她跟随 Codex、WorkBuddy、DeepSeek Harness（DSH）和 Antigravity 的任务。右键菜单可启动客户端和加载深色主题，按下鼠标滚轮可查看已连接的官方账户额度及当前对话的 Token 用量。
 
-[快速上手](#快速上手) · [连接你的工具](#连接你的工具) · [深色主题](#深色主题) · [排查启动问题](#排查启动问题) · [开发指南](#开发指南) · [更新日志](CHANGELOG.md)
+[Linux 快速上手](#linux-快速上手) · [Codex 进度气泡](#codex-进度气泡) · [Windows 快速上手](#快速上手) · [连接你的工具](#连接你的工具) · [深色主题](#深色主题) · [排查启动问题](#排查启动问题) · [开发指南](#开发指南) · [更新日志](CHANGELOG.md)
+
+## Linux 快速上手
+
+需要 X11 或 XWayland、Rust、CMake、C++ 编译器、pkg-config、GTK 4、SQLite 3、ALSA 和 X11 开发库。首次构建会下载匹配的 CEF 156。请保留生成目录中的 `libcef.so`、`locales/` 和配套资源。
+
+```sh
+cd tauri
+cargo build --locked
+./target/debug/closure-companion-tauri
+```
+
+Linux 版在系统托盘提供显示和退出菜单，并请求窗口管理器隐藏任务栏图标。桌宠平时和拖动时都在同一个透明窗口中播放动画。推荐启用桌面合成，未启用时会按每帧的轮廓裁剪。
+
+新配置默认开启「Codex 联动」，已有配置保留原开关。正常启动 ChatGPT 和桌宠即可，顺序不限。
+
+### Codex 进度气泡
+
+在右键菜单开启「Codex 联动」和气泡。工作时，蓝色气泡会显示本轮耗时、Codex 最新一条公开进度说明的节选，以及最近一次操作。例如
+
+> Codex 思考中　1分23秒<br>
+> 我正在检查拖动时的重影，接下来会跑回归测试。<br>
+> 最近 · 修改 bubble.js 等 2 个文件
+
+运行测试时，气泡可以显示「进行中 · cargo test codex」或「失败 · pytest test_drag.py」。支持识别 Cargo、pytest、Node.js 等常见测试命令。只有记录明确表明操作尚在执行时才显示「进行中」。ChatGPT 有时会在操作结束后才写入记录，这时气泡会显示「最近」。无法识别目标时会回退到操作类型和本轮操作次数。操作次数不代表计划总步数。
+
+联动启动并收到提问事件时，黄色气泡会提示「等你回复」。完成时播放庆祝动画并显示绿色提示，中断或出错时显示红色提示。结束提示保留约 8 秒。
+
+**桌面可见内容**包括进度说明节选、文件名和测试目标，可能包含项目细节。共享屏幕前可关闭气泡。桌宠在本机解析命令提取标签，不把原始命令、补丁或命令输出交给气泡。进度说明只选取当前轮次的 `commentary` 消息，跳过用户消息、推理记录和最终答复。取消「Codex 联动」可停止读取。
+
+### Linux 联动与兼容性
+
+桌宠核对 Codex 或 ChatGPT 配置目录的进程锁和程序路径，以只读方式查询 `CODEX_HOME` 中编号最新的 `state_*.sqlite` 和 `thread_history_*.sqlite`，获取任务状态、进度和 Token 用量。数据库编号升级后会自动识别。若缺少可选表，部分详情可能不可用。若核心任务表无法读取，右键菜单会显示「已检测到，无法读取任务状态」，此时可能需要适配新版客户端。
+
+普通实例没有调试端口，无法直接加载主题。如需主题，请在 ChatGPT 未运行时从桌宠菜单启动。默认程序为 `/usr/lib/chatgpt/ChatGPT`，其他安装位置可将 `CLOSURE_CODEX_EXE` 设为实际可执行文件的绝对路径。主题助手优先使用 ChatGPT 自带的 Node，缺失时使用 PATH 中的 Node.js 22 或更新版本。
+
+桌宠在 `$XDG_DATA_HOME`（默认 `~/.local/share`）下分别使用 `ClosureCompanionTauri` 和 `ClosureCodexTheme` 保存桌宠设置及联动状态。联动启动使用独立的 Electron 配置目录，沿用 `CODEX_HOME`（默认 `~/.codex`），可能需要重新登录。该实例会在本机回环地址开放随机调试端口，其他本地进程也可能访问该端口。退出联动启动的 ChatGPT 可关闭端口。开机自启使用 XDG autostart。
+
+```sh
+cargo test --locked codex
+cargo test --locked codex_detects_existing_desktop -- --ignored
+cargo test --locked platform_accepts_only_the_verified_loopback_listener
+cargo test --locked codex_desktop_smoke -- --ignored
+./target/debug/closure-companion-tauri --smoke
+./target/debug/closure-companion-tauri --smoke --canvas
+```
+
+`codex_detects_existing_desktop` 需要正常打开的 ChatGPT 正在执行任务，用来验证桌宠能识别当前工作状态。`codex_desktop_smoke` 会启动临时 ChatGPT 实例，检查联动和主题，结束后关闭该实例。下方 Windows 快速上手针对已发布的 v1.1.0。
 
 ## 快速上手
 
@@ -64,7 +111,7 @@ Codex 的发送、停止按钮和思考强度条使用洋红色。空白输入�
 | 目录 | 职责 |
 | --- | --- |
 | [tauri/src/](tauri/src/) | Rust 宿主、Windows 窗口与鼠标穿透、设置与自启、音频、应用联动以及测试。 |
-| [tauri/frontend/](tauri/frontend/) | WebView2 页面入口、Tauri 命令桥接和界面冒烟测试。 |
+| [tauri/frontend/](tauri/frontend/) | CEF 页面入口、Tauri 命令桥接和界面冒烟测试。 |
 | [shared/companion/](shared/companion/) | 桌宠前端、Spine 模型与动画、Fusion Pixel 字体、配音，以及 Codex、WorkBuddy 和 Antigravity 的 CDP 观察脚本。 |
 | [themes/](themes/) | 四款应用的主题及启动脚本、DSH 联动脚本和联动测试。 |
 | `tauri/target/release/` | 默认的本地 Release 构建输出目录。 |
@@ -72,14 +119,14 @@ Codex 的发送、停止按钮和思考强度条使用洋红色。空白输入�
 
 ### 技术结构
 
-- **Rust 宿主**使用 Tauri 2、WebView2 和 Windows API 管理透明窗、鼠标穿透和进程。Rust 使用 Rodio 与 Lewton 播放配音。联动和自启设置写入 `%LOCALAPPDATA%\ClosureCompanionTauri\profile.json`，外观与位置使用同目录下的 WebView2 配置。[宿主入口](tauri/src/main.rs) · [设置读写](tauri/src/settings.rs)
+- **Rust 宿主**使用 Tauri 3、CEF 和平台 API 管理透明窗、鼠标穿透和进程。Rust 使用 Rodio 与 Lewton 播放配音。联动和自启设置写入 `%LOCALAPPDATA%\ClosureCompanionTauri\profile.json`，外观与位置使用同目录下的 CEF 配置。[宿主入口](tauri/src/main.rs) · [设置读写](tauri/src/settings.rs)
 - **桌宠前端**使用 HTML、CSS 和原生 JavaScript。Spine 动画优先用 WebGL，初始化不可用时切换到 Canvas 2D。Cargo 构建时，`build.rs` 把页面和素材组装进 `tauri/.generated/frontend/`，由 Tauri 嵌入 EXE。[构建脚本](tauri/build.rs) · [渲染入口](shared/companion/upstream/assets/src/main.js)
 - **任务与账户数据**由 Rust 汇总，再通过 Tauri 命令交给前端。CDP 调试端口仅绑定本机回环地址，连接前会核验端口归属及目标页面。Codex、WorkBuddy 和 Antigravity 的快照由 Rust 通过 CDP 直接读取。DSH 的启动助手通过 CDP 读取数据，再经 `%LOCALAPPDATA%\ClosureCompanion\bridges\dsh-cdp` 下的本地快照传给 Rust。[联动状态](tauri/src/linked.rs) · [Codex 适配器](tauri/src/codex.rs) · [WorkBuddy 适配器](tauri/src/workbuddy.rs) · [DSH 启动助手](themes/dsh/desktop.cjs) · [Antigravity 适配器](tauri/src/antigravity.rs)
 - **主题**由桌宠内置的 Node.js 启动器通过本机 Chrome DevTools Protocol（CDP）加载。WorkBuddy 和 DSH 启动时直接从内置源码组装脚本和 CSS，DSH 还会调用客户端原有的主题服务。[Codex 配色和样式](themes/codex/) · [WorkBuddy 主题源码](themes/workbuddy/src/) · [DSH 主题源码](themes/dsh/src/) · [Antigravity 主题源码](themes/antigravity/)
 
 ### 构建与测试桌宠
 
-在 Windows 上准备 Rust MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。在仓库根目录执行以下命令。两次冒烟测试使用临时配置，验证动画、鼠标穿透、菜单和设置保存。
+在 Windows 上准备 Rust MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK 和 CMake。在仓库根目录执行以下命令。两次冒烟测试使用临时配置，验证动画、鼠标穿透、菜单和设置保存。
 
 ```powershell
 Set-Location tauri

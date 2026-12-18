@@ -1,26 +1,32 @@
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
 use winreg::{
     enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY},
     RegKey,
 };
 
+#[cfg(windows)]
 use crate::{
+    platform,
     settings::{read_json, write_json},
-    windows, workbuddy,
+    workbuddy,
 };
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub enum Product {
+    #[cfg(windows)]
     Dsh,
     WorkBuddy,
 }
 
+#[cfg(windows)]
 impl Product {
     fn name(self) -> &'static str {
         match self {
@@ -151,7 +157,7 @@ impl Product {
             Self::Dsh => &["DeepSeek Harness.exe"],
             Self::WorkBuddy => &["WorkBuddy.exe", "WorkBuddy-app.exe"],
         };
-        windows::paths(names).into_iter().find_map(|path| {
+        platform::paths(names).into_iter().find_map(|path| {
             if self.accepts(&path) {
                 return Some(path);
             }
@@ -162,7 +168,7 @@ impl Product {
             let launcher = path.ancestors().nth(3)?.join(self.launcher());
             (self.accepts(&launcher)
                 && workbuddy::runtime_executable(&launcher)
-                    .is_some_and(|runtime| windows::same_path(&runtime, &path)))
+                    .is_some_and(|runtime| platform::same_path(&runtime, &path)))
             .then_some(launcher)
         })
     }
@@ -170,9 +176,24 @@ impl Product {
 
 pub struct Installs {
     pub local: PathBuf,
+    #[cfg(windows)]
     cache: Mutex<HashMap<Product, (Instant, Option<PathBuf>)>>,
 }
 
+#[cfg(target_os = "linux")]
+impl Installs {
+    pub fn new(local: &Path) -> Self {
+        Self {
+            local: local.to_owned(),
+        }
+    }
+
+    pub fn get(&self, _: Product) -> Option<PathBuf> {
+        None
+    }
+}
+
+#[cfg(windows)]
 impl Installs {
     pub fn new(local: &Path) -> Self {
         Self {
@@ -203,7 +224,7 @@ impl Installs {
         if let Some(path) = self.refresh(product) {
             return Ok(path);
         }
-        let selected = windows::choose_launcher(owner, product.launcher())?;
+        let selected = platform::choose_launcher(owner, product.launcher())?;
         self.remember(product, &selected)?;
         Ok(selected)
     }
@@ -222,7 +243,7 @@ impl Installs {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::fs;

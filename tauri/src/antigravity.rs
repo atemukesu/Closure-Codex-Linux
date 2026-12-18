@@ -7,7 +7,7 @@ use std::{
 use serde_json::{json, Value};
 use url::Url;
 
-use crate::{linked::Host, windows, workbuddy};
+use crate::{linked::Host, platform, workbuddy};
 
 const QUOTA: &str = include_str!("../../shared/companion/antigravity-quota.js");
 const TASKS: &str = include_str!("../../shared/companion/antigravity-tasks.js");
@@ -15,8 +15,9 @@ const LINKED_STATE: &str = include_str!("../../shared/companion/linked-state.cjs
 const ERROR_SUMMARY: &str = include_str!("../../shared/companion/error-summary.cjs");
 const PRODUCT_PAGE: &str = "window === window.top && document.querySelector('.agy-shell, .agy-inset-shell') ? document.hasFocus() : null";
 
+#[cfg(windows)]
 pub fn is_app(executable: &Path, local: &Path) -> bool {
-    windows::same_path(executable, &self::executable(local))
+    platform::same_path(executable, &self::executable(local))
 }
 
 pub fn executable(local: &Path) -> PathBuf {
@@ -33,7 +34,7 @@ pub fn debug_port(roaming: &Path, executable: &Path) -> Option<u16> {
         .read_to_string(&mut address)
         .ok()?;
     let port = address.lines().next()?.trim().parse::<u16>().ok()?;
-    (port >= 1024 && windows::owns_listener(port, executable)).then_some(port)
+    (port >= 1024 && platform::owns_listener(port, executable)).then_some(port)
 }
 
 pub fn account(local: &Path, roaming: &Path) -> Option<Value> {
@@ -72,8 +73,8 @@ fn renderer(executable: &Path, port: u16) -> Option<workbuddy::Debugger> {
             || page.host_str() != Some("127.0.0.1")
             || !page.username().is_empty()
             || page.password().is_some()
-            || !(windows::owns_listener(page_port, &server)
-                || windows::owns_listener(page_port, executable))
+            || !(platform::owns_listener(page_port, &server)
+                || platform::owns_listener(page_port, executable))
         {
             continue;
         }

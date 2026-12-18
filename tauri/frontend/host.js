@@ -44,6 +44,7 @@ cursor.onmessage = ({ x, y, sequence }) => {
 async function runSmoke(pet, parameters) {
   const { smoke, checkCursor } = await import('/smoke.js')
   await smoke(pet, parameters, untouchedAtLoad)
+  if (parameters.has('linux')) return
   await checkCursor(pet, {
     start: () => invoke('start_cursor', { channel: cursor }),
     isPassingThrough: () => invoke('smoke_cursor_passthrough'),
@@ -65,6 +66,7 @@ const waitForPet = setInterval(() => {
       ready.then(() => runSmoke(pet, parameters))
         .then(() => invoke('smoke_result', { message: null }))
         .catch(error => invoke('smoke_result', { message: String(error) }))
-    } else ready.then(() => invoke('start_cursor', { channel: cursor })).catch(console.error)
+    } else if (!parameters.has('linux')) ready.then(() => invoke('start_cursor', { channel: cursor })).catch(console.error)
+    else ready.catch(console.error)
   }
 }, 50)

@@ -109,10 +109,12 @@ export function createLayout(deps) {
     var cy = pet.pos.y + s.h / 2
     var h = null
     var v = null
-    if (cx < window.innerWidth / 4) h = 'left'
-    else if (cx > window.innerWidth * 3 / 4) h = 'right'
-    if (cy < window.innerHeight / 4) v = 'top'
-    else if (cy > window.innerHeight * 3 / 4) v = 'bottom'
+    const snapX = window.closureCompanion?.clipOverlay ? s.w / 2 + MARGIN : window.innerWidth / 4
+    const snapY = window.closureCompanion?.clipOverlay ? s.h / 2 + MARGIN : window.innerHeight / 4
+    if (cx < snapX) h = 'left'
+    else if (cx > window.innerWidth - snapX) h = 'right'
+    if (cy < snapY) v = 'top'
+    else if (cy > window.innerHeight - snapY) v = 'bottom'
 
     var targetX = h === 'left' ? MARGIN : h === 'right' ? window.innerWidth - s.w - MARGIN : pet.pos.x
     var targetY = v === 'top' ? MARGIN : v === 'bottom' ? window.innerHeight - s.h - MARGIN : pet.pos.y

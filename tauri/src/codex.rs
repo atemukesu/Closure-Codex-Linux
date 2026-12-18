@@ -2,9 +2,8 @@ use std::{
     collections::{HashMap, HashSet},
     fs::File,
     io::{BufRead, BufReader, Read, Write},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::mpsc,
     thread,
     time::Duration,
@@ -14,8 +13,9 @@ use serde_json::{json, Value};
 
 use crate::{
     linked::{failure, now, Conversation, Host},
+    platform,
     settings::read_json,
-    windows, workbuddy,
+    workbuddy,
 };
 
 const OBSERVER: &str = include_str!("../../shared/companion/codex-renderer.js");
@@ -70,14 +70,16 @@ impl LocalQuota {
 }
 
 // New Electron builds no longer accept mcp-request from the renderer.
-// Use only the CLI shipped alongside the verified Store executable.
+// Use only the CLI shipped alongside the verified desktop executable.
 fn read_local_quota(executable: &Path, home: &Path) -> Option<Value> {
-    let cli = executable.parent()?.join("resources/codex.exe");
-    let mut child = Command::new(cli)
+    let cli = executable
+        .parent()?
+        .join("resources")
+        .join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+    let mut child = platform::command(&cli)
         .args(["app-server", "--listen", "stdio://"])
         .env("CODEX_HOME", home)
         .current_dir(home)
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -143,6 +145,10 @@ struct Thread {
     token_base: Option<u64>,
     hidden: bool,
     completed_tools: HashSet<String>,
+    started_at: Option<u64>,
+    last_action: Option<String>,
+    action_count: u64,
+    waiting: bool,
 }
 
 fn session(local: &Path) -> Option<(u16, String, PathBuf, PathBuf)> {
@@ -155,7 +161,7 @@ fn session(local: &Path) -> Option<(u16, String, PathBuf, PathBuf)> {
         .ok()
         .filter(|port| *port >= 1024)?;
     let browser = workbuddy::socket_url(&value["browser"], port, "/devtools/browser/")?;
-    if !windows::codex_window(&executable) || !windows::owns_listener(port, &executable) {
+    if !platform::codex_window(&executable) || !platform::owns_listener(port, &executable) {
         return None;
     }
     let directory = value["codexHome"]
@@ -212,6 +218,11 @@ fn renderer(port: u16, browser: &str, executable: &Path) -> Option<workbuddy::De
 }
 
 impl Codex {
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn using_renderer(&self) -> bool {
+        self.connection.is_some()
+    }
+
     pub fn stop(&mut self) {
         if let Some((_, _, mut debugger)) = self.connection.take() {
             let _ = debugger.evaluate("window.__closureCodexObserver?.dispose()");
@@ -220,11 +231,57 @@ impl Codex {
     }
 
     pub fn tick(&mut self, local: &Path) -> Host {
-        let Some(snapshot) = self.read(local) else {
+        let Some((snapshot, home)) = self.read(local) else {
             self.connection = None;
+            #[cfg(target_os = "linux")]
+            if let Some((pid, exe, home)) = platform::desktop_instance() {
+                let instance = format!("desktop-{pid}");
+                if self.instance != instance {
+                    self.stop();
+                    self.instance = instance.clone();
+                }
+                let Ok(events) = crate::desktop::events(&home) else {
+                    return Host {
+                        instance,
+                        account: json!({"taskFeedUnavailable":true}),
+                        ..Host::default()
+                    };
+                };
+                let at = now();
+                for event in events {
+                    self.apply(&event, at);
+                }
+                let mut snapshot = json!({"instance":instance});
+                if official_chat(&home) {
+                    snapshot["quota"] = self.local_quota.poll(&exe, &home, pid.into()).clone();
+                }
+                return self.with_progress(&snapshot, at, &home);
+            }
             return Host::default();
         };
-        self.update(&snapshot, now())
+        self.with_progress(&snapshot, now(), &home)
+    }
+
+    fn with_progress(&mut self, snapshot: &Value, at: u64, _home: &Path) -> Host {
+        let host = self.update(snapshot, at);
+        #[cfg(target_os = "linux")]
+        let mut host = host;
+        #[cfg(target_os = "linux")]
+        if let Some(current) = host
+            .conversations
+            .iter_mut()
+            .flatten()
+            .filter(|v| v["work"]["active"] == true)
+            .max_by_key(|v| v["lastActivityAt"].as_u64())
+        {
+            if let Some(id) = current["id"].as_str() {
+                let turn = &self.threads[id].turn;
+                if let Ok(progress) = crate::desktop::progress(_home, id, turn) {
+                    current["work"]["codex"]["progress"] = progress;
+                }
+            }
+        }
+        host
     }
 
     fn update(&mut self, snapshot: &Value, at: u64) -> Host {
@@ -257,14 +314,23 @@ impl Codex {
                 self.threads
                     .iter()
                     .filter(|(_, thread)| !thread.hidden)
-                    .map(|(id, thread)| thread.state.snapshot(id, at))
+                    .map(|(id, thread)| {
+                        let mut value = thread.state.snapshot(id, at);
+                        if value["work"]["active"] == true {
+                            value["work"]["codex"] = json!({
+                                "startedAt":thread.started_at,"action":thread.last_action,
+                                "count":thread.action_count,"waiting":thread.waiting,
+                            });
+                        }
+                        value
+                    })
                     .collect(),
             ),
             account: parse_official_limits(&snapshot["quota"]),
         }
     }
 
-    fn read(&mut self, local: &Path) -> Option<Value> {
+    fn read(&mut self, local: &Path) -> Option<(Value, PathBuf)> {
         let (port, browser, executable, directory) = session(local)?;
         if self
             .connection
@@ -298,7 +364,7 @@ impl Codex {
                 snapshot["quota"] = quota.clone();
             }
         }
-        snapshot.is_object().then_some(snapshot)
+        snapshot.is_object().then_some((snapshot, directory))
     }
 
     fn apply(&mut self, event: &Value, timestamp: u64) {
@@ -361,6 +427,10 @@ impl Thread {
                 self.turn = turn.into();
                 self.token_base = self.state.total;
                 self.completed_tools.clear();
+                self.started_at = Some(at);
+                self.last_action = None;
+                self.action_count = 0;
+                self.waiting = false;
                 self.state.begin(true);
             }
             return;
@@ -393,7 +463,14 @@ impl Thread {
                 self.state.talk_until = 0;
             }
             "tool" if self.state.active => self.tool(event),
-            "question" | "answer" => self.state.input(kind),
+            "activity" if self.state.active => {
+                self.last_action = event["action"].as_str().map(str::to_owned);
+                self.action_count = event["count"].as_u64().unwrap_or_default();
+            }
+            "question" | "answer" => {
+                self.waiting = kind == "question";
+                self.state.input(kind);
+            }
             "end" if self.state.active => {
                 let (status, reason) = match event["status"].as_str() {
                     Some("completed") => ("completed", ""),
@@ -433,6 +510,8 @@ impl Thread {
         ) {
             return;
         }
+        self.last_action = event["tool"].as_str().map(str::to_owned);
+        self.action_count += 1;
         let failed = status == Some("failed")
             || event["exitCode"].as_i64().is_some_and(|code| code != 0)
             || event["failed"] == true;
@@ -459,23 +538,24 @@ fn official_chat(directory: &Path) -> bool {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => AccountConfig::default(),
         _ => return false,
     };
-    config
+    let base = config
         .chatgpt_base_url
-        .or_else(|| std::env::var("CHATGPT_BASE_URL").ok())
-        .or_else(|| {
-            winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
-                .open_subkey("Environment")
-                .ok()?
-                .get_value("CHATGPT_BASE_URL")
-                .ok()
+        .or_else(|| std::env::var("CHATGPT_BASE_URL").ok());
+    #[cfg(windows)]
+    let base = base.or_else(|| {
+        winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .open_subkey("Environment")
+            .ok()?
+            .get_value("CHATGPT_BASE_URL")
+            .ok()
+    });
+    base.is_none_or(|base| {
+        url::Url::parse(&base).is_ok_and(|url| {
+            url.origin().ascii_serialization() == "https://chatgpt.com"
+                && url.username().is_empty()
+                && url.password().is_none()
         })
-        .is_none_or(|base| {
-            url::Url::parse(&base).is_ok_and(|url| {
-                url.origin().ascii_serialization() == "https://chatgpt.com"
-                    && url.username().is_empty()
-                    && url.password().is_none()
-            })
-        })
+    })
 }
 
 fn collect_limits(

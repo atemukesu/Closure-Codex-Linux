@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 use crate::{
     codex,
     linked::{self, now, Host, Hub},
+    platform,
     settings::{self, Settings},
-    windows,
 };
 
 fn host(instance: &str, id: &str, at: u64, turns: u64) -> Host {
@@ -112,22 +112,28 @@ fn dsh_lease_rejects_stale_snapshots_and_reads_wallets() {
 }
 
 #[test]
-fn windows_accepts_only_the_verified_loopback_listener() {
+fn platform_accepts_only_the_verified_loopback_listener() {
     let local = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = local.local_addr().unwrap().port();
     let exe = std::env::current_exe().unwrap();
-    assert!(windows::owns_listener(port, &exe));
-    assert!(!windows::owns_listener(port, Path::new("C:/unrelated.exe")));
+    assert!(platform::owns_listener(port, &exe));
+    assert!(!platform::owns_listener(
+        port,
+        Path::new("C:/unrelated.exe")
+    ));
     let wildcard = TcpListener::bind(("0.0.0.0", 0)).unwrap();
-    assert!(!windows::owns_listener(
+    assert!(!platform::owns_listener(
         wildcard.local_addr().unwrap().port(),
         &exe
     ));
 }
 
 #[test]
-#[ignore = "requires CDP-enabled Store Codex with an active account"]
+#[ignore = "requires CDP-enabled Codex with an active account"]
 fn codex_reads_live_account_without_logging_balances() {
+    #[cfg(target_os = "linux")]
+    let local = platform::data_home();
+    #[cfg(windows)]
     let local = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
     let mut codex = codex::Codex::default();
     let account = (0..25)
@@ -217,10 +223,11 @@ fn workbuddy_credits_reach_the_pet_without_logging_the_amount() {
 }
 
 #[test]
+#[cfg(windows)]
 fn supervisor_distinguishes_quit_from_abnormal_exit() {
     use std::{cell::Cell, os::windows::process::ExitStatusExt, process::ExitStatus};
     let runs = Cell::new(0);
-    let code = windows::supervise_with(
+    let code = platform::supervise_with(
         || {
             let prior = runs.get();
             runs.set(prior + 1);
@@ -231,7 +238,7 @@ fn supervisor_distinguishes_quit_from_abnormal_exit() {
     .unwrap();
     assert_eq!((code, runs.get()), (0, 2));
     let runs = Cell::new(0);
-    let code = windows::supervise_with(
+    let code = platform::supervise_with(
         || {
             runs.set(runs.get() + 1);
             Ok(ExitStatus::from_raw(1))

@@ -13,8 +13,8 @@ use url::Url;
 
 use crate::{
     linked::{failure, now, Conversation, Host},
+    platform,
     settings::read_json,
-    windows,
 };
 
 const OBSERVER: &str = include_str!("../../shared/companion/workbuddy-renderer.js");
@@ -87,8 +87,8 @@ fn recorded_port(local: &Path, launcher: &Path, runtime: &Path) -> Option<u16> {
     let path = Path::new(record["executable"].as_str()?);
     let port = u16::try_from(record["port"].as_u64()?).ok()?;
     (port >= 1024
-        && (windows::same_path(path, runtime) || windows::same_path(path, launcher))
-        && windows::owns_listener(port, runtime))
+        && (platform::same_path(path, runtime) || platform::same_path(path, launcher))
+        && platform::owns_listener(port, runtime))
     .then_some(port)
 }
 
@@ -104,7 +104,7 @@ fn discover(local: &Path, launcher: &Path, executable: &Path) -> Option<(u16, Ur
             && !page.query_pairs().any(|(k, _)| k == "windowAppId")
             && page
                 .to_file_path()
-                .is_ok_and(|path| windows::same_path(&path, &renderer)))
+                .is_ok_and(|path| platform::same_path(&path, &renderer)))
         .then(|| socket_url(&target["webSocketDebuggerUrl"], port, "/devtools/page/"))
         .flatten()
     })?;
@@ -119,7 +119,7 @@ pub(crate) struct Debugger {
 
 impl Debugger {
     pub(crate) fn connect(port: u16, url: &Url, executable: &Path) -> Option<Self> {
-        if !windows::owns_listener(port, executable) {
+        if !platform::owns_listener(port, executable) {
             return None;
         }
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -172,7 +172,7 @@ impl WorkBuddy {
     pub fn stop(&mut self, executable: &Path) {
         if let Some(mut debugger) = self.debugger.take() {
             if runtime_executable(executable)
-                .is_some_and(|runtime| windows::owns_listener(debugger.port, &runtime))
+                .is_some_and(|runtime| platform::owns_listener(debugger.port, &runtime))
             {
                 debugger.evaluate("window.__closureCompanionBridge?.dispose()");
             }
@@ -196,7 +196,7 @@ impl WorkBuddy {
             self.instance.clear();
         }
         let debugger = self.debugger.as_mut()?;
-        if !windows::owns_listener(debugger.port, executable)
+        if !platform::owns_listener(debugger.port, executable)
             || debugger.evaluate(OBSERVER)? != true
         {
             return None;
