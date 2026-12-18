@@ -134,16 +134,18 @@ if (new URLSearchParams(location.search).has('linux')) {
     // Only the panel receives input on the CEF window.
     scan(spans, document.getElementById('dsh-closure-pet-settings'))
     const interactive = spans.length
-    const bubble = document.getElementById('dsh-closure-pet-bubble')
-    scan(spans, bubble, (ctx, w, h) => {
-      const path = bubble.querySelector('path:last-child')
-      if (!path) return
-      ctx.scale(w / bubble.offsetWidth, h / bubble.offsetHeight)
-      const outline = new Path2D(path.getAttribute('d'))
-      ctx.fill(outline)
-      ctx.lineWidth = 2
-      ctx.stroke(outline)
-    })
+    for (const id of ['dsh-closure-pet-progress', 'dsh-closure-pet-bubble']) {
+      const bubble = document.getElementById(id)
+      scan(spans, bubble, (ctx, w, h) => {
+        const path = bubble.querySelector('path:last-child')
+        if (!path) return
+        ctx.scale(w / bubble.offsetWidth, h / bubble.offsetHeight)
+        const outline = new Path2D(path.getAttribute('d'))
+        ctx.fill(outline)
+        ctx.lineWidth = 2
+        ctx.stroke(outline)
+      })
+    }
     scan(spans, document.getElementById('dsh-closure-pet-sticker'))
     const key = JSON.stringify([interactive, spans])
     if (key === lastShape) return

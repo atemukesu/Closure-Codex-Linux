@@ -64,9 +64,54 @@ function modelQuotaLines(companion) {
 }
 
 export function createBubble(deps) {
+  const voice = createLayer(deps, false, arrange)
+  const progress = createLayer(deps, true, arrange)
+  const layers = [progress, voice]
+
+  function arrange() {
+    if (!deps.pet.pos) return
+    const visible = layers.filter(layer => layer.isShown())
+    if (!visible.length) return
+    const bounds = deps.getPetBounds?.() ?? {
+      left: deps.pet.pos.x, top: deps.pet.pos.y, width: deps.size().w, height: deps.size().h,
+    }
+    const gap = 10
+    const height = visible.reduce((sum, layer) => sum + layer.height(), 0) + gap * (visible.length - 1)
+    const above = bounds.top - 10
+    const below = window.innerHeight - bounds.top - bounds.height - 10
+    const center = bounds.left + bounds.width / 2
+    // When neither side fits the stack, keep the pet between the two bubbles.
+    if (visible.length === 2 && height > Math.max(above, below) &&
+        progress.height() <= above && voice.height() <= below) {
+      progress.place(center, bounds.top - progress.height() - 2, false)
+      voice.place(center, bounds.top + bounds.height + 2, true)
+      return
+    }
+    const under = height > above && below > above
+    // Compact the pair on short displays before clamping to the viewport.
+    const scale = Math.min(1, Math.max(0.55, (under ? below : above) / height), (window.innerHeight - 16) / height)
+    let top = under ? bounds.top + bounds.height + 2 : bounds.top - height * scale - 2
+    top = Math.max(8, Math.min(top, window.innerHeight - height * scale - 8))
+    for (const layer of visible) {
+      layer.place(center, top, under, scale)
+      top += (layer.height() + gap) * scale
+    }
+  }
+
+  return {
+    ...voice,
+    syncTask: progress.syncTask,
+    isShown: () => layers.some(layer => layer.isShown()),
+    refresh: () => layers.forEach(layer => { if (layer.isShown()) layer.refresh() }),
+    follow: duration => (voice.isShown() ? voice : progress).follow(duration),
+    hide: () => layers.forEach(layer => layer.hide()),
+    dispose: () => layers.forEach(layer => layer.dispose()),
+  }
+}
+
+function createLayer(deps, isProgress, arrange) {
   var getState = deps.getState
   var pet = deps.pet
-  var size = deps.size
   var settings = deps.settings
   const audio = deps.audio
 
@@ -106,7 +151,8 @@ export function createBubble(deps) {
     taskDialogueShown = false
     bubbleEventUntil = 0
     clearTimeout(bubbleHideTimer)
-    audio.stopVoice()
+    if (!isProgress) audio.stopVoice()
+    arrange()
     if (bubbleEl) {
       try { bubbleEl.getAnimations().forEach(function (a) { a.cancel() }) } catch (err) {}
       bubbleEl.style.opacity = '0'
@@ -119,9 +165,9 @@ export function createBubble(deps) {
   const nextVoice = createVoiceRotation()
   var bubbleMode = 'info'
 
-  // A task stays underneath transient dialogue and quota requests. Refresh
-  // the contents in place so polling never replays the pop-in or the voice.
   let task = null
+  let progressTimer = 0
+  const PROGRESS_VISIBLE_MS = 5000
   const actionNames = {
     commandExecution: '执行命令', fileChange: '修改文件', webSearch: '搜索网页',
     mcpToolCall: '调用工具', imageView: '查看图片', imageGeneration: '生成图片',
@@ -144,12 +190,26 @@ export function createBubble(deps) {
       } else if (action && info.count > 0) {
         lines.push('最近操作 #' + info.count + '  ' + action)
       }
-      task = { lines, color: info.waiting ? '#fff0be' : '#daf2ff' }
+      // Ignore the ticking clock, but count repeated operations on the same file.
+      const key = JSON.stringify([info.startedAt, status, info.count, info.action, ...lines.slice(1)])
+      if (!focusChanged && task?.key === key) {
+        task.lines = lines
+        if (task.hidden) return
+      } else {
+        task = { key, lines, color: info.waiting ? '#fff0be' : '#daf2ff' }
+        clearTimeout(progressTimer)
+        progressTimer = setTimeout(() => {
+          task.hidden = true
+          hideBubble()
+        }, PROGRESS_VISIBLE_MS)
+      }
     } else if (end) {
+      clearTimeout(progressTimer)
       const label = end === 'completed' ? '本轮已完成' : end === 'error' ? '本轮出错' : '本轮已中断'
       task = { lines: ['Codex ' + label], until: Date.now() + 8000,
         color: end === 'completed' ? '#d6f8df' : '#ffdedc' }
     } else if (focusChanged || !task?.until || Date.now() >= task.until) {
+      clearTimeout(progressTimer)
       task = null
     }
     if (!task) {
@@ -171,7 +231,7 @@ export function createBubble(deps) {
   function ensureBubble() {
     if (bubbleEl) return
     bubbleEl = document.createElement('div')
-    bubbleEl.id = 'dsh-closure-pet-bubble'
+    bubbleEl.id = isProgress ? 'dsh-closure-pet-progress' : 'dsh-closure-pet-bubble'
     bubbleEl.style.cssText = [
       'position:fixed', 'left:0', 'top:0', 'z-index:2147481999',
       'pointer-events:none', 'opacity:0',
@@ -317,7 +377,7 @@ export function createBubble(deps) {
       Math.max(8, (tailCenterX || w / 2) - TAIL_W / 2),
       w - TAIL_W - 8,
     ))
-    const fill = task && bubbleMode !== 'quota' ? task.color : '#ffffff'
+    const fill = task?.color || '#ffffff'
     var key = [fill, w, h, tailX, !!tailUp, BUBBLE_CORNER, TAIL_W, TAIL_H].join(':')
     if (key === bubbleFrameKey) return
     bubbleFrameKey = key
@@ -346,9 +406,10 @@ export function createBubble(deps) {
     return pad(h) + '时' + pad(m) + '分'
   }
   function bubbleLines() {
+    if (isProgress) return task?.lines || []
     // 事件反馈期间**只显示反馈内容**，不掺余额/花费/峰谷
     if (bubbleEventText && Date.now() < bubbleEventUntil) {
-      return [...(task?.lines || []), bubbleEventText, interactionText].filter(Boolean)
+      return [bubbleEventText, interactionText].filter(Boolean)
     }
     var lines = []
     var s = getState()
@@ -356,7 +417,6 @@ export function createBubble(deps) {
       const usage = quotaLines(s)
       return usage.length ? usage : ['还没有连接应用，请在右键菜单开启联动。']
     }
-    if (task) return interactionText ? [...task.lines, interactionText] : task.lines
     if (interactionText) return [interactionText]
     if (s?.closureCompanion) return lines
     var b = s && s.balance
@@ -381,19 +441,14 @@ export function createBubble(deps) {
     return lines
   }
 
-  function placeBubble() {
-    if (!bubbleEl || !pet.pos) return { tailCenter: bubbleW / 2, below: false }
-    var s = size()
-    var bounds = deps.getPetBounds ? deps.getPetBounds() : { left: pet.pos.x, top: pet.pos.y, width: s.w, height: s.h }
-    var centerX = bounds.left + bounds.width / 2
+  function placeBubble(centerX, top, below, scale = 1) {
+    bubbleEl.style.zoom = String(scale)
+    centerX /= scale
+    top = Math.round(top / scale)
     // 尾巴不放在正中：气泡主体朝屏幕内侧展开，尾巴落在宽度的 32% / 68% 处
-    var ratio = centerX < window.innerWidth / 2 ? 0.32 : 0.68
+    var ratio = centerX < window.innerWidth / scale / 2 ? 0.32 : 0.68
     var left = Math.round(centerX - bubbleW * ratio)
-    left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - bubbleW - 6 - 8))
-    var top = Math.round(bounds.top - bubbleH - 2)
-    var below = top < 8
-    if (below) top = Math.round(bounds.top + bounds.height + 2)
-    top = Math.min(Math.max(8, top), Math.max(8, window.innerHeight - bubbleH - 6 - 8))
+    left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth / scale - bubbleW - 6 - 8))
     bubbleEl.style.left = left + 'px'
     bubbleEl.style.top = top + 'px'
     // 弹出动画的轴心：在桌宠上方时用底边，翻到下方时用顶边
@@ -403,7 +458,7 @@ export function createBubble(deps) {
       Math.max(TAIL_W / 2 + 8, centerX - left),
       Math.max(TAIL_W / 2 + 8, bubbleW - TAIL_W / 2 - 8),
     )
-    return { tailCenter: tailCenter, below: below }
+    drawBubbleFrame(tailCenter, below)
   }
 
   function refreshBubble() {
@@ -414,8 +469,8 @@ export function createBubble(deps) {
     if (!lines.length) { hideBubble(); return }
     // 1) 先按占位尾巴量出尺寸；2) 用真实尺寸判定上下/左右；3) 用正确尾巴重画再落位
     renderBubble(lines, 0, false)
-    var pos = placeBubble()
-    drawBubbleFrame(pos.tailCenter, pos.below)
+    bubbleShown = true
+    arrange()
     return true
   }
 
@@ -427,8 +482,7 @@ export function createBubble(deps) {
     bubbleFollowRaf = requestAnimationFrame(function follow(now) {
       bubbleFollowRaf = 0
       if (!bubbleShown || !bubbleEl || !pet.pos) return
-      var pos = placeBubble()
-      drawBubbleFrame(pos.tailCenter, pos.below)
+      arrange()
       if (now < bubbleFollowUntil) bubbleFollowRaf = requestAnimationFrame(follow)
     })
   }
@@ -457,9 +511,10 @@ export function createBubble(deps) {
       bubbleEl.animate([
         { opacity: 1, transform: 'scale(1,1)' },
         { opacity: 0, transform: 'scale(.92,.94) translateY(4px)' },
-      ], { duration: 180, easing: 'ease-in', fill: 'forwards' })
+      ], { duration: 180, easing: 'ease-in', fill: 'forwards' }).onfinish = arrange
     } catch (err) {}
     bubbleEl.style.opacity = '0'
+    if (!bubbleEl.getAnimations?.().length) arrange()
   }
 
   function showInteraction() {
@@ -509,7 +564,6 @@ export function createBubble(deps) {
       bubbleMode = mode
     }
     if (!refreshBubble()) return
-    bubbleShown = true
     // 新内容才重新"弹"一次；只是刷新数字时不打断动画
     if (!wasVisible || eventText || clickedLine || mode === 'quota') popBubbleIn()
     else bubbleEl.style.opacity = '1'
@@ -518,7 +572,8 @@ export function createBubble(deps) {
     var hideIn = bubbleMode === 'event'
       ? Math.max(700, bubbleEventUntil - Date.now())
       : BUBBLE_HIDE_MS
-    if (bubbleMode !== 'task') scheduleHide(hideIn)
+    if (isProgress) return
+    scheduleHide(hideIn)
     if (!bubbleTickTimer) {
       bubbleTickTimer = setInterval(function () {
         if (!bubbleShown) {
@@ -549,6 +604,7 @@ export function createBubble(deps) {
   }
 
   function dispose() {
+    clearTimeout(progressTimer)
     hideBubble()
     if (bubbleHideTimer) { clearTimeout(bubbleHideTimer); bubbleHideTimer = 0 }
     if (bubbleTickTimer) { clearInterval(bubbleTickTimer); bubbleTickTimer = 0 }
@@ -561,6 +617,6 @@ export function createBubble(deps) {
   }
 
   ensureFont()
-  return { show: showBubble, syncTask, showDialogue, showQuota: showQuota, showInteraction: showInteraction, refresh: refreshBubble, follow: followBubble, hide: hideBubble,
+  return { height: () => bubbleH + 6, place: placeBubble, show: showBubble, syncTask, showDialogue, showQuota: showQuota, showInteraction: showInteraction, refresh: refreshBubble, follow: followBubble, hide: hideBubble,
     hideDialogue: () => { if (bubbleMode !== 'quota') hideBubble() }, dispose: dispose, isShown: function () { return bubbleShown } }
 }

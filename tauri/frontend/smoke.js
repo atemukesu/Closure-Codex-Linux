@@ -133,7 +133,7 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
   check(empty.includes('还没有连接应用') && !empty.includes('Token'), 'Middle click did not clear previous usage and show the empty state')
   pet.hideBubble()
   if (parameters.has('linux')) {
-    const text = () => document.querySelector('#dsh-closure-pet-bubble > div')?.textContent
+    const text = () => document.querySelector('#dsh-closure-pet-progress > div')?.textContent
     const codex = { startedAt: Date.now() - 61000, count: 3, action: 'fileChange' }
     pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex } })
     check(text()?.includes('思考中') && text().includes('1分') && text().includes('#3  修改文件'), 'Missing live Codex activity')
@@ -141,11 +141,41 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     const update = () => pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex: { ...codex, progress } } })
     update()
     check(text().includes(progress.note) && text().includes('最近 · 修改 bubble.js'), 'Missing Codex progress note or filename')
+    pet.showBubble('博士，今天也辛苦啦！', 3000)
+    await sleep(380)
+    const upper = document.getElementById('dsh-closure-pet-progress')
+    const lower = document.getElementById('dsh-closure-pet-bubble')
+    const checkStack = () => {
+      check(upper.getBoundingClientRect().bottom < lower.getBoundingClientRect().top, 'Voice bubble must stay below Codex')
+      check(lower.textContent === '博士，今天也辛苦啦！' && !text().includes('博士'), 'Speech and progress were mixed')
+    }
+    checkStack()
+    const at = canvas.getBoundingClientRect()
+    const send = (kind, y) => window.closureCompanion.petPointer(kind, 1,
+      (at.left + at.width / 2) * devicePixelRatio, y * devicePixelRatio)
+    send(0, at.top + at.height / 2)
+    send(2, at.height / 2 + 12)
+    await sleep(100)
+    checkStack()
+    check(upper.getBoundingClientRect().top >= canvas.getBoundingClientRect().bottom &&
+      lower.getBoundingClientRect().bottom <= innerHeight, 'Bubble stack clipped near top edge ' + JSON.stringify([at, canvas.getBoundingClientRect(), upper.getBoundingClientRect(),lower.getBoundingClientRect(),innerHeight]))
+    send(2, at.top + at.height / 2)
+    send(1, at.top + at.height / 2)
+    await sleep(320)
+    checkStack()
     progress.detail = { label: 'cargo test codex', running: true }
     update()
+    checkStack()
     check(text().includes('进行中 · cargo test codex') && !text().includes('bubble.js'), 'Missing current test target')
+    pet.showBubble('博士，今天也辛苦啦！', 8000)
+    for (let i = 0; i < 5; i++) {
+      await sleep(1050)
+      update()
+    }
+    check(upper.style.opacity === '0' && lower.style.opacity === '1', 'Unchanged progress should hide independently')
     progress.detail = { label: 'cargo test codex', failed: true }
     update()
+    check(upper.style.opacity === '1', 'New progress did not restore the bubble')
     check(text().includes('失败 · cargo test codex'), 'Missing failed test label')
     pet.applyState({ ...state, work: { active: true, mode: 'outputting', codex } })
     check(text().includes('正在回复'), 'Missing Codex output status')
