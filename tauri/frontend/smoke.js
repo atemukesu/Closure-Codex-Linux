@@ -48,6 +48,28 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
   for (const [, name] of agents) check(panel.querySelector(`input[aria-label="${name} 联动"][type="checkbox"]`), name + ' linkage toggle is unavailable')
   check(!panel.querySelector('input[aria-label="工具失败提示"]'), 'Old tool failure setting is still present')
   check(panel.textContent.includes('中键点击桌宠查看'), 'Account balance hint is missing')
+  if (parameters.has('linux')) {
+    const slider = panel.querySelector('input[aria-label="状态栏字号"]')
+    const opacity = panel.querySelector('input[aria-label="状态栏透明度"]')
+    const bar = document.getElementById('dsh-closure-pet-status')
+    const { statusFontSize, bubbleFontSize } = pet.settings
+    check(slider && Number(slider.value) === statusFontSize, 'Missing status font control')
+    const original = pet.settings
+    for (const value of [0.55, 0, original.statusOpacity]) {
+      opacity.value = String(value)
+      opacity.dispatchEvent(new Event('input'))
+      check(Number(getComputedStyle(bar).opacity) === value && pet.settings.opacity === original.opacity,
+        'Status opacity should be independent of the pet')
+      check(JSON.parse(localStorage.getItem('dshcl-settings')).statusOpacity === value, 'Status opacity was not saved')
+    }
+    for (const size of [24, 12, statusFontSize]) {
+      slider.value = String(size)
+      slider.dispatchEvent(new Event('input'))
+      check(getComputedStyle(bar).fontSize === size + 'px' && pet.settings.bubbleFontSize === bubbleFontSize,
+        'Status font should update independently of dialogue')
+      check(JSON.parse(localStorage.getItem('dshcl-settings')).statusFontSize === size, 'Status font was not saved')
+    }
+  }
   const done = [...panel.querySelectorAll('button')].find(button => button.textContent === '完成')
   check(done, 'The settings Done button is unavailable')
   for (const [agent, name] of agents) {
@@ -133,23 +155,58 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
   check(empty.includes('还没有连接应用') && !empty.includes('Token'), 'Middle click did not clear previous usage and show the empty state')
   pet.hideBubble()
   if (parameters.has('linux')) {
-    const text = () => document.querySelector('#dsh-closure-pet-progress > div')?.textContent
+    const bar = document.getElementById('dsh-closure-pet-status')
+    const text = () => bar.hidden ? '' : bar.textContent
+    const message = () => document.querySelector('#dsh-closure-pet-progress > div')?.textContent.replaceAll('\n', '')
     const codex = { startedAt: Date.now() - 61000, count: 3, action: 'fileChange' }
     pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex } })
     check(text()?.includes('思考中') && text().includes('1分') && text().includes('#3  修改文件'), 'Missing live Codex activity')
     const progress = { note: '我在检查拖动时的画面。', detail: { label: '修改 bubble.js' } }
     const update = () => pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex: { ...codex, progress } } })
     update()
-    check(text().includes(progress.note) && text().includes('最近 · 修改 bubble.js'), 'Missing Codex progress note or filename')
+    check(message() === progress.note && text().includes('最近 · 修改 bubble.js'), 'Codex message mixed with status')
     pet.showBubble('博士，今天也辛苦啦！', 3000)
     await sleep(380)
     const upper = document.getElementById('dsh-closure-pet-progress')
     const lower = document.getElementById('dsh-closure-pet-bubble')
     const badge = document.getElementById('dsh-closure-pet-working')
     check(badge?.checkVisibility() && badge.getBoundingClientRect().width > 0, 'Missing work badge')
+    function checkTerminal() {
+      // DOM visibility alone misses occlusion by the native pet window.
+      const { pixels, w, h } = window.closureCompanion.previewBitmap()
+      const host = badge.parentElement.getBoundingClientRect()
+      const rect = badge.getBoundingClientRect()
+      for (const column of [3, 15, 23]) {
+        const x = Math.floor((rect.left - host.left + rect.width * column / 26) * w / host.width)
+        const y = Math.floor((rect.top - host.top + rect.height * 6 / 16) * h / host.height)
+        const i = 4 * (y * w + x)
+        if (column === 15) {
+          check(pixels[i] === 65 && pixels[i + 1] === 57 && pixels[i + 2] === 87, 'Missing terminal screen')
+        } else {
+          check(pixels[i] !== 240 || pixels[i + 1] !== 108 || pixels[i + 2] !== 134, 'Unexpected terminal wings')
+        }
+      }
+    }
+    checkTerminal()
+    const savedOpacity = pet.settings.statusOpacity
+    for (const value of [0.55, 0, savedOpacity]) {
+      pet.setSettings({ statusOpacity: value })
+      const expected = value === 0 ? null : Math.round(value * 255)
+      let alpha
+      for (let i = 0; i < 30; i++) {
+        await sleep(30)
+        alpha = (await invoke('smoke_preview'))?.[3]
+        if (alpha === expected) break
+      }
+      check(alpha === expected, 'Wrong native status alpha ' + alpha + ', expected ' + expected)
+    }
     const checkStack = () => {
       check(upper.getBoundingClientRect().bottom < lower.getBoundingClientRect().top, 'Voice bubble must stay below Codex')
-      check(lower.textContent === '博士，今天也辛苦啦！' && !text().includes('博士'), 'Speech and progress were mixed')
+      check(lower.textContent === '博士，今天也辛苦啦！' && message() === progress.note, 'Speech and progress were mixed')
+      const rect = bar.getBoundingClientRect()
+      const petRect = canvas.getBoundingClientRect()
+      check(rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth &&
+        (rect.right <= petRect.left || rect.left >= petRect.right), 'Status overlaps the pet or leaves the screen')
     }
     checkStack()
     const at = canvas.getBoundingClientRect()
@@ -183,10 +240,18 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     }
     check(upper.style.opacity === '0' && lower.style.opacity === '1', 'Unchanged progress should hide independently')
     check(badge.checkVisibility(), 'Work badge disappeared with progress')
+    const mirror = pet.settings.mirror
+    pet.setSettings({ mirror: 'always' })
+    await sleep(350)
+    checkTerminal()
+    pet.setSettings({ mirror })
     progress.detail = { label: 'cargo test codex', failed: true }
     update()
-    check(upper.style.opacity === '1', 'New progress did not restore the bubble')
+    check(upper.style.opacity === '0', 'Tool updates must not reopen the message')
     check(text().includes('失败 · cargo test codex'), 'Missing failed test label')
+    progress.note = '检查完成。'
+    update()
+    check(upper.style.opacity === '1' && message() === progress.note, 'New message did not restore the bubble')
     pet.applyState({ ...state, work: { active: true, mode: 'outputting', codex } })
     check(text().includes('正在回复'), 'Missing Codex output status')
     pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex: { ...codex, waiting: true } } })

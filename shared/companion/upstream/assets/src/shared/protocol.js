@@ -21,6 +21,8 @@ export const FPS_MIN = 30
 export const FPS_MAX = 60
 export const BUBBLE_FONT_MIN = 12
 export const BUBBLE_FONT_MAX = 36
+export const STATUS_FONT_MIN = 12
+export const STATUS_FONT_MAX = 24
 export const BUBBLE_SCALE_MIN = 0.6
 export const BUBBLE_SCALE_MAX = 1.6
 export const OPACITY_MIN = 0.3
@@ -33,6 +35,8 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   fps: FPS_MAX,
   bubble: true,
   bubbleFontSize: 24,
+  statusFontSize: 14,
+  statusOpacity: 1,
   bubbleScale: 1,
   opacity: 1,
   sound: true,
@@ -72,6 +76,8 @@ export function normalizeSettings(raw, base) {
   if (Number.isFinite(raw.fps)) out.fps = Math.min(FPS_MAX, Math.max(FPS_MIN, Math.round(raw.fps)))
   if (typeof raw.bubble === 'boolean') out.bubble = raw.bubble
   if (Number.isFinite(raw.bubbleFontSize)) out.bubbleFontSize = Math.min(BUBBLE_FONT_MAX, Math.max(BUBBLE_FONT_MIN, Math.round(raw.bubbleFontSize)))
+  if (Number.isFinite(raw.statusFontSize)) out.statusFontSize = Math.min(STATUS_FONT_MAX, Math.max(STATUS_FONT_MIN, Math.round(raw.statusFontSize)))
+  if (Number.isFinite(raw.statusOpacity)) out.statusOpacity = Math.min(1, Math.max(0, raw.statusOpacity))
   if (Number.isFinite(raw.bubbleScale)) out.bubbleScale = Math.round(Math.min(BUBBLE_SCALE_MAX, Math.max(BUBBLE_SCALE_MIN, raw.bubbleScale)) * 20) / 20
   const opacity = Number(raw.opacity)
   if (Number.isFinite(opacity)) out.opacity = Math.min(1, Math.max(OPACITY_MIN, opacity))

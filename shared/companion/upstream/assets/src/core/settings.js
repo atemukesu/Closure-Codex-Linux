@@ -29,6 +29,7 @@ export function saveSettings(immediate) {
       mirror: settings.mirror, size: settings.size, fps: settings.fps,
       bubble: settings.bubble, opacity: settings.opacity,
       bubbleFontSize: settings.bubbleFontSize, bubbleScale: settings.bubbleScale,
+      statusFontSize: settings.statusFontSize, statusOpacity: settings.statusOpacity,
       sound: settings.sound, volume: settings.volume,
       voice: settings.voice, voiceLanguage: settings.voiceLanguage, voiceVolume: settings.voiceVolume,
       voiceQueueMode: settings.voiceQueueMode, voiceQueues: settings.voiceQueues,

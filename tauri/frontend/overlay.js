@@ -29,6 +29,20 @@ if (new URLSearchParams(location.search).has('linux')) {
     }
   }
 
+  function encodeFrame(packet, { x, y }, w, h, pixels, opacity) {
+    if (packet?.byteLength !== 16 + pixels.length) packet = new ArrayBuffer(16 + pixels.length)
+    new Int32Array(packet, 0, 4).set([x, y, w, h])
+    const bgra = new Uint8ClampedArray(packet, 16)
+    for (let i = 0; i < pixels.length; i += 4) {
+      const alpha = pixels[i + 3] * opacity / 255
+      bgra[i] = pixels[i + 2] * alpha
+      bgra[i + 1] = pixels[i + 1] * alpha
+      bgra[i + 2] = pixels[i] * alpha
+      bgra[i + 3] = alpha * 255
+    }
+    return packet
+  }
+
   async function paint() {
     if (uploading || !bitmap) return
     const target = drag || bitmap
@@ -36,17 +50,7 @@ if (new URLSearchParams(location.search).has('linux')) {
     try {
       const { pixels, w, h, canvas } = bitmap
       // Only one upload can be in flight, so reuse the buffer between frames.
-      if (framePacket?.byteLength !== 16 + pixels.length) framePacket = new ArrayBuffer(16 + pixels.length)
-      new Int32Array(framePacket, 0, 4).set([target.x, target.y, w, h])
-      const bgra = new Uint8ClampedArray(framePacket, 16)
-      const opacity = Number(canvas.style.opacity || 1) / 255
-      for (let i = 0; i < pixels.length; i += 4) {
-        const alpha = pixels[i + 3] * opacity
-        bgra[i] = pixels[i + 2] * alpha
-        bgra[i + 1] = pixels[i + 1] * alpha
-        bgra[i + 2] = pixels[i] * alpha
-        bgra[i + 3] = alpha * 255
-      }
+      framePacket = encodeFrame(framePacket, target, w, h, pixels, Number(canvas.style.opacity || 1))
       await invoke('drag_preview', framePacket)
       move()
     } catch (error) {
@@ -119,6 +123,94 @@ if (new URLSearchParams(location.search).has('linux')) {
     }
   }
 
+  // The native ARGB window sits above CEF. Composite the badge last in that
+  // same window, without inheriting the character's mirror transform.
+  const badgePaths = new WeakMap()
+  function drawBadge(ctx, w, h) {
+    const badge = document.getElementById('dsh-closure-pet-working')
+    if (!badge?.checkVisibility()) return
+    const box = badge.viewBox.baseVal
+    const host = badge.parentElement.getBoundingClientRect()
+    const rect = badge.getBoundingClientRect()
+    const scale = rect.width * w / host.width / box.width
+    const x = Math.round((rect.left - host.left) * w / host.width)
+    const y = Math.round((rect.top - host.top) * h / host.height)
+    ctx.setTransform(scale, 0, 0, scale, x, y)
+    for (const path of badge.children) {
+      if (!badgePaths.has(path)) badgePaths.set(path, new Path2D(path.getAttribute('d')))
+      ctx.fillStyle = path.getAttribute('fill')
+      ctx.globalAlpha = path === badge.lastElementChild ? Number(getComputedStyle(path).opacity) : 1
+      ctx.fill(badgePaths.get(path))
+    }
+  }
+
+  // CEF's 24-bit window cannot blend with the desktop. Send the status bar
+  // to a click-through ARGB window, reusing its pixels while dragging.
+  let statusFrame
+  let statusPending = false
+  const statusCanvas = document.createElement('canvas')
+  const statusCtx = statusCanvas.getContext('2d', { willReadFrequently: true })
+  async function paintStatus(bar, panel) {
+    if (statusPending) return
+    let next, packet
+    const rect = bar?.getBoundingClientRect()
+    const menu = panel?.getBoundingClientRect()
+    const covered = menu?.width && rect && menu.left < rect.right && menu.right > rect.left &&
+      menu.top < rect.bottom && menu.bottom > rect.top
+    if (covered || !bar?.checkVisibility({ opacityProperty: true })) {
+      if (!statusFrame) return
+      packet = new ArrayBuffer(0)
+    } else {
+      const d = devicePixelRatio
+      const [x, y, w, h] = [rect.x, rect.y, rect.width, rect.height].map(n => Math.round(n * d))
+      const style = getComputedStyle(bar)
+      const key = [w, h, d, style.fontSize, style.color, style.opacity, document.fonts.status, bar.textContent].join('|')
+      next = { x, y, key }
+      if (statusFrame?.key === key) {
+        if (statusFrame.x === x && statusFrame.y === y) return
+        packet = new Int32Array([x, y]).buffer
+      } else {
+        statusCanvas.width = w
+        statusCanvas.height = h
+        const c = statusCtx
+        c.scale(d, d)
+        c.fillStyle = style.backgroundColor
+        c.fillRect(0, 0, w / d, h / d)
+        c.fillStyle = style.color
+        const edge = parseFloat(style.borderLeftWidth)
+        c.fillRect(0, 0, edge, h / d)
+        c.font = style.fontSize + ' ' + style.fontFamily
+        c.textBaseline = 'middle'
+        const pad = parseFloat(style.paddingLeft)
+        const width = w / d - edge - 2 * pad
+        const lineHeight = parseFloat(style.lineHeight)
+        bar.textContent.split('\n').forEach((line, i) => {
+          if (c.measureText(line).width > width + 1) {
+            while (line && c.measureText(line + '…').width > width) line = line.slice(0, -1)
+            line += '…'
+          }
+          c.fillText(line, edge + pad, parseFloat(style.paddingTop) + (i + 0.5) * lineHeight)
+        })
+        packet = encodeFrame(null, next, w, h, c.getImageData(0, 0, w, h).data, Number(style.opacity))
+      }
+    }
+    statusPending = true
+    try {
+      await invoke('status_preview', packet)
+      statusFrame = next
+    } catch (error) {
+      statusFrame = undefined
+      console.error(error)
+    } finally {
+      statusPending = false
+    }
+  }
+  document.addEventListener('visibilitychange', () => { statusFrame = undefined })
+
+  if (new URLSearchParams(location.search).has('smoke')) {
+    window.closureCompanion.previewBitmap = () => bitmap
+  }
+
   window.closureCompanion.clipOverlay = canvas => {
     if (document.hidden || uploading) return
     canvas.style.visibility = 'hidden'
@@ -128,18 +220,15 @@ if (new URLSearchParams(location.search).has('linux')) {
       const transform = getComputedStyle(canvas).transform
       if (transform !== 'none' && new DOMMatrix(transform).a < 0) ctx.setTransform(-1, 0, 0, 1, w, 0)
       ctx.drawImage(canvas, 0, 0, w, h)
+      drawBadge(ctx, w, h)
     })
     paint()
     if (pending) return
     // Only the panel receives input on the CEF window.
-    scan(spans, document.getElementById('dsh-closure-pet-settings'))
+    const panel = document.getElementById('dsh-closure-pet-settings')
+    scan(spans, panel)
     const interactive = spans.length
-    const badge = document.getElementById('dsh-closure-pet-working')
-    scan(spans, badge, (ctx, w, h) => {
-      const box = badge.viewBox.baseVal
-      ctx.scale(w / box.width, h / box.height)
-      ctx.fill(new Path2D(badge.firstElementChild.getAttribute('d')))
-    })
+    paintStatus(document.getElementById('dsh-closure-pet-status'), panel)
     for (const id of ['dsh-closure-pet-progress', 'dsh-closure-pet-bubble']) {
       const bubble = document.getElementById(id)
       scan(spans, bubble, (ctx, w, h) => {

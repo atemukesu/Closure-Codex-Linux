@@ -69,6 +69,62 @@ export function createBubble(deps) {
   const layers = [progress, voice]
   let previous = []
 
+  let noteKey
+  let noteTimer
+  let endTimer
+  const bar = deps.status
+  const actionNames = {
+    commandExecution: '执行命令', fileChange: '修改文件', webSearch: '搜索网页',
+    mcpToolCall: '调用工具', imageView: '查看图片', imageGeneration: '生成图片',
+    contextCompaction: '整理上下文',
+  }
+
+  function syncTask(work, end, focusChanged) {
+    const info = work?.active && work.codex
+    if (info || end || focusChanged) {
+      clearTimeout(endTimer)
+      bar.hidden = true
+    }
+    if (!info) {
+      noteKey = null
+      if (progress.isShown()) progress.hide()
+      if (end && deps.settings.bubble) {
+        bar.textContent = end === 'completed' ? '本轮已完成' : end === 'error' ? '本轮出错' : '本轮已中断'
+        bar.style.color = end === 'completed' ? '#aff5c7' : '#ff9da9'
+        bar.hidden = false
+        endTimer = setTimeout(() => { bar.hidden = true }, 8000)
+      }
+      return
+    }
+
+    const { note, detail } = info.progress || {}
+    if (deps.settings.bubble) {
+      const phase = info.waiting ? '等你回复' : work.mode === 'outputting' ? '正在回复' : '思考中'
+      const seconds = Math.max(0, Math.floor((Date.now() - info.startedAt) / 1000))
+      const elapsed = info.startedAt ? '  ' + Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒' : ''
+      const lines = ['Codex ' + phase + elapsed]
+      if (detail?.label) {
+        const prefix = detail.running ? '进行中' : detail.failed ? '失败' : '最近'
+        lines.push(prefix + ' · ' + detail.label)
+      } else if (actionNames[info.action] && info.count > 0) {
+        lines.push('最近操作 #' + info.count + '  ' + actionNames[info.action])
+      }
+      bar.textContent = lines.join('\n')
+      bar.style.color = info.waiting ? '#ffe29c' : detail?.failed ? '#ff9da9' : '#aceaff'
+      bar.hidden = false
+    }
+
+    // Only a new public message may start or extend the five-second popup.
+    const key = JSON.stringify([info.startedAt, note])
+    if (!focusChanged && noteKey === key) return
+    noteKey = key
+    clearTimeout(noteTimer)
+    if (note && !document.hidden && deps.settings.bubble) {
+      progress.show(null, null, note, 'task')
+      noteTimer = setTimeout(progress.hide, 5000)
+    } else if (progress.isShown()) progress.hide()
+  }
+
   function arrange() {
     if (!deps.pet.pos) return
     const visible = layers.filter(layer => layer.isShown())
@@ -107,12 +163,19 @@ export function createBubble(deps) {
 
   return {
     ...voice,
-    syncTask: progress.syncTask,
+    syncTask,
     isShown: () => layers.some(layer => layer.isShown()),
     refresh: () => layers.forEach(layer => { if (layer.isShown()) layer.refresh() }),
     follow: duration => (voice.isShown() ? voice : progress).follow(duration),
-    hide: () => layers.forEach(layer => layer.hide()),
-    dispose: () => layers.forEach(layer => layer.dispose()),
+    hide() {
+      bar.hidden = true
+      layers.forEach(layer => layer.hide())
+    },
+    dispose() {
+      clearTimeout(noteTimer)
+      clearTimeout(endTimer)
+      layers.forEach(layer => layer.dispose())
+    },
   }
 }
 
@@ -172,59 +235,6 @@ function createLayer(deps, isProgress, arrange) {
   const nextVoice = createVoiceRotation()
   var bubbleMode = 'info'
 
-  let task = null
-  let progressTimer = 0
-  const PROGRESS_VISIBLE_MS = 5000
-  const actionNames = {
-    commandExecution: '执行命令', fileChange: '修改文件', webSearch: '搜索网页',
-    mcpToolCall: '调用工具', imageView: '查看图片', imageGeneration: '生成图片',
-    contextCompaction: '整理上下文',
-  }
-
-  function syncTask(work, end, focusChanged) {
-    const info = work?.active && work.codex
-    if (info) {
-      const status = info.waiting ? '等你回复' : work.mode === 'outputting' ? '正在回复' : '思考中'
-      const seconds = Math.max(0, Math.floor((Date.now() - info.startedAt) / 1000))
-      const elapsed = info.startedAt ? '  ' + Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒' : ''
-      const lines = ['Codex ' + status + elapsed]
-      const action = actionNames[info.action]
-      const { note, detail } = info.progress || {}
-      if (note) lines.push(note)
-      if (detail?.label) {
-        const prefix = detail.running ? '进行中' : detail.failed ? '失败' : '最近'
-        lines.push(prefix + ' · ' + detail.label)
-      } else if (action && info.count > 0) {
-        lines.push('最近操作 #' + info.count + '  ' + action)
-      }
-      // Ignore the ticking clock, but count repeated operations on the same file.
-      const key = JSON.stringify([info.startedAt, status, info.count, info.action, ...lines.slice(1)])
-      if (!focusChanged && task?.key === key) {
-        task.lines = lines
-        if (task.hidden) return
-      } else {
-        task = { key, lines, color: info.waiting ? '#fff0be' : '#daf2ff' }
-        clearTimeout(progressTimer)
-        progressTimer = setTimeout(() => {
-          task.hidden = true
-          hideBubble()
-        }, PROGRESS_VISIBLE_MS)
-      }
-    } else if (end) {
-      clearTimeout(progressTimer)
-      const label = end === 'completed' ? '本轮已完成' : end === 'error' ? '本轮出错' : '本轮已中断'
-      task = { lines: ['Codex ' + label], until: Date.now() + 8000,
-        color: end === 'completed' ? '#d6f8df' : '#ffdedc' }
-    } else if (focusChanged || !task?.until || Date.now() >= task.until) {
-      clearTimeout(progressTimer)
-      task = null
-    }
-    if (!task) {
-      if (bubbleShown && bubbleMode === 'task') hideBubble()
-    } else if (!bubbleShown && !document.hidden && settings.bubble) {
-      showBubble(null, null, '', 'task')
-    }
-  }
 
   function ensureFont() {
     if (fontLoad) return
@@ -384,7 +394,7 @@ function createLayer(deps, isProgress, arrange) {
       Math.max(8, (tailCenterX || w / 2) - TAIL_W / 2),
       w - TAIL_W - 8,
     ))
-    const fill = task?.color || '#ffffff'
+    const fill = isProgress ? '#daf2ff' : '#ffffff'
     var key = [fill, w, h, tailX, !!tailUp, BUBBLE_CORNER, TAIL_W, TAIL_H].join(':')
     if (key === bubbleFrameKey) return
     bubbleFrameKey = key
@@ -413,7 +423,7 @@ function createLayer(deps, isProgress, arrange) {
     return pad(h) + '时' + pad(m) + '分'
   }
   function bubbleLines() {
-    if (isProgress) return task?.lines || []
+    if (isProgress) return interactionText ? [interactionText] : []
     // 事件反馈期间**只显示反馈内容**，不掺余额/花费/峰谷
     if (bubbleEventText && Date.now() < bubbleEventUntil) {
       return [bubbleEventText, interactionText].filter(Boolean)
@@ -619,7 +629,6 @@ function createLayer(deps, isProgress, arrange) {
   }
 
   function dispose() {
-    clearTimeout(progressTimer)
     hideBubble()
     if (bubbleHideTimer) { clearTimeout(bubbleHideTimer); bubbleHideTimer = 0 }
     if (bubbleTickTimer) { clearInterval(bubbleTickTimer); bubbleTickTimer = 0 }
@@ -632,6 +641,6 @@ function createLayer(deps, isProgress, arrange) {
   }
 
   ensureFont()
-  return { height: () => bubbleH + 6, place: placeBubble, show: showBubble, syncTask, showDialogue, showQuota: showQuota, showInteraction: showInteraction, refresh: refreshBubble, follow: followBubble, hide: hideBubble,
+  return { height: () => bubbleH + 6, place: placeBubble, show: showBubble, showDialogue, showQuota: showQuota, showInteraction: showInteraction, refresh: refreshBubble, follow: followBubble, hide: hideBubble,
     hideDialogue: () => { if (bubbleMode !== 'quota') hideBubble() }, dispose: dispose, isShown: function () { return bubbleShown } }
 }

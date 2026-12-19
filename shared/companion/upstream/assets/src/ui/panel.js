@@ -6,7 +6,7 @@
 
 import { PREFIX, SIZE_MIN, SIZE_MAX } from '../core/env.js'
 import { PET_FONT, loadPetFont } from '../core/font.js'
-import { FPS_MIN, FPS_MAX, BUBBLE_FONT_MIN, BUBBLE_FONT_MAX, BUBBLE_SCALE_MIN, BUBBLE_SCALE_MAX, VOICE_LANGUAGES } from '../shared/protocol.js'
+import { FPS_MIN, FPS_MAX, BUBBLE_FONT_MIN, BUBBLE_FONT_MAX, STATUS_FONT_MIN, STATUS_FONT_MAX, BUBBLE_SCALE_MIN, BUBBLE_SCALE_MAX, VOICE_LANGUAGES } from '../shared/protocol.js'
 import { createVoiceQueues } from './voice-queues.js'
 
 export function createPanel(deps) {
@@ -278,7 +278,8 @@ export function createPanel(deps) {
         settings[key] = input.valueAsNumber
         sync()
         saveSettings(false)
-        deps.refreshBubble()
+        if (key === 'statusFontSize' || key === 'statusOpacity') deps.refreshStatus()
+        else deps.refreshBubble()
       })
       wrap.append(input, value)
       settingRow.appendChild(wrap)
@@ -287,6 +288,12 @@ export function createPanel(deps) {
       return settingRow
     }
     bubbleSlider('对话字号', 'bubbleFontSize', BUBBLE_FONT_MIN, BUBBLE_FONT_MAX, 1, value => value + ' px')
+    if (window.closureCompanion?.clipOverlay) {
+      bubbleSlider('状态栏字号', 'statusFontSize', STATUS_FONT_MIN, STATUS_FONT_MAX, 1, value => value + ' px')
+        .title = '调整人物旁边的任务状态、耗时和工具信息字号。'
+      bubbleSlider('状态栏透明度', 'statusOpacity', 0, 1, 0.05, value => Math.round(value * 100) + '%')
+        .title = '0% 隐藏状态栏，100% 完全不透明。'
+    }
     bubbleSlider('气泡大小', 'bubbleScale', BUBBLE_SCALE_MIN, BUBBLE_SCALE_MAX, 0.05, value => Math.round(value * 100) + '%')
       .title = '调整气泡宽度与留白，文字由对话字号独立控制。'
     function syncBubbleControls() { bubbleControls.forEach(sync => sync()) }

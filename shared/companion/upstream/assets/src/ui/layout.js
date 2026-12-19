@@ -27,6 +27,13 @@ export function createLayout(deps) {
     if (!pet.pos) return
     host.style.left = Math.round(pet.pos.x) + 'px'
     host.style.top = Math.round(pet.pos.y) + 'px'
+    const left = pet.pos.x
+    const right = window.innerWidth - left - host.offsetWidth
+    const bar = deps.status.style
+    bar.right = left > right ? 'calc(100% + 4px)' : 'auto'
+    bar.left = left > right ? 'auto' : 'calc(100% + 4px)'
+    bar.maxWidth = 'min(20em, ' + Math.max(0, Math.max(left, right) - 12) + 'px)'
+    bar.top = 'min(60%, calc(100% - 2.8em - 10px))'
   }
 
   function setFlipped(next) {

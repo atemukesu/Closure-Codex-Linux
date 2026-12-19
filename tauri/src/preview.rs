@@ -21,11 +21,16 @@ pub struct Preview {
     back: Pixmap,
     gc: Gcontext,
     composited: bool,
+    interactive: bool,
     opaque_pixels: Vec<u8>,
 }
 
 impl Preview {
-    pub fn create(parent: Window, data: &[u8], webview: tauri::WebviewWindow) -> Result<Self> {
+    pub fn create(
+        parent: Window,
+        data: &[u8],
+        webview: Option<tauri::WebviewWindow>,
+    ) -> Result<Self> {
         let header = data.get(..16).ok_or("missing drag header")?;
         let mut fields = header
             .chunks_exact(4)
@@ -110,10 +115,27 @@ impl Preview {
             back,
             gc,
             composited,
+            interactive: webview.is_some(),
             opaque_pixels: Vec::new(),
         };
         preview.paint(&data[16..])?;
+        if !preview.interactive {
+            use shape::ConnectionExt as _;
+            conn.shape_rectangles(
+                shape::SO::SET,
+                shape::SK::INPUT,
+                ClipOrdering::UNSORTED,
+                window,
+                0,
+                0,
+                &[],
+            )?
+            .check()?;
+        }
         preview.conn.map_window(window)?.check()?;
+        let Some(webview) = webview else {
+            return Ok(preview);
+        };
         // X11 keeps the implicit grab until release, including fast drags
         // beyond the currently painted silhouette.
         std::thread::spawn(move || {
@@ -197,7 +219,7 @@ impl Preview {
             window,
             &ChangeWindowAttributesAux::new().background_pixmap(pixmap),
         )?;
-        {
+        if self.interactive || !self.composited {
             let mut mask = Vec::new();
             for (y, row) in pixels.chunks_exact(stride).enumerate() {
                 let mut start = None;
@@ -256,6 +278,14 @@ impl Preview {
         conn.flush()?;
         std::mem::swap(&mut self.front, &mut self.back);
         Ok(())
+    }
+
+    pub fn sample_alpha(&self) -> Result<u8> {
+        let pixel = self
+            .conn
+            .get_image(ImageFormat::Z_PIXMAP, self.front, 0, 0, 1, 1, u32::MAX)?
+            .reply()?;
+        Ok(pixel.data[3])
     }
 
     pub fn inspect(&self) -> Result<(i32, u32, u64)> {

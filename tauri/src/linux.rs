@@ -162,6 +162,7 @@ pub struct Overlay {
     id: u32,
     webview: tauri::WebviewWindow,
     preview: std::sync::Mutex<Option<crate::preview::Preview>>,
+    status: std::sync::Mutex<Option<crate::preview::Preview>>,
 }
 
 impl Overlay {
@@ -177,6 +178,7 @@ impl Overlay {
             id,
             webview: window.clone(),
             preview: Default::default(),
+            status: Default::default(),
         };
         overlay.tray_only()?;
         overlay.clip(vec![], 0)?;
@@ -248,6 +250,29 @@ impl Overlay {
 
     pub fn clear_pet(&self) {
         self.preview.lock().unwrap().take();
+        self.status.lock().unwrap().take();
+    }
+
+    pub fn status(&self, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+        let mut status = self.status.lock().unwrap();
+        if bytes.is_empty() || !self.webview.is_visible()? {
+            status.take();
+        } else if bytes.len() == 8 {
+            status
+                .as_mut()
+                .ok_or("Missing status frame")?
+                .place(bytes)?;
+        } else if bytes.len() >= 16 {
+            if let Some(frame) = status.as_mut().filter(|p| p.matches_size(bytes)) {
+                frame.place(bytes)?;
+                frame.paint(&bytes[16..])?;
+            } else {
+                *status = Some(crate::preview::Preview::create(self.id, bytes, None)?);
+            }
+        } else {
+            return Err("Invalid status packet".into());
+        }
+        Ok(())
     }
 
     pub fn drag(&self, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
@@ -278,7 +303,8 @@ impl Overlay {
                 self.tray_only()?;
                 self.webview.set_skip_taskbar(true)?;
             }
-            let preview = crate::preview::Preview::create(self.id, bytes, self.webview.clone())?;
+            let preview =
+                crate::preview::Preview::create(self.id, bytes, Some(self.webview.clone()))?;
             *self.preview.lock().unwrap() = Some(preview);
         } else {
             return Err("Invalid preview packet".into());
@@ -286,13 +312,23 @@ impl Overlay {
         Ok(())
     }
 
-    pub fn inspect_preview(&self) -> Result<Option<(i32, u32, u64)>, Box<dyn std::error::Error>> {
+    pub fn inspect_preview(
+        &self,
+    ) -> Result<Option<(i32, u32, u64, Option<u8>)>, Box<dyn std::error::Error>> {
+        let alpha = self
+            .status
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(crate::preview::Preview::sample_alpha)
+            .transpose()?;
         self.preview
             .lock()
             .unwrap()
             .as_ref()
             .map(crate::preview::Preview::inspect)
             .transpose()
+            .map(|frame| frame.map(|(x, window, hash)| (x, window, hash, alpha)))
     }
 
     pub fn clip(

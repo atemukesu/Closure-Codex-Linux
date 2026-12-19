@@ -213,8 +213,8 @@ export function createState(deps) {
         if (isFinite(Number(s.opacity))) settings.opacity = Math.min(1, Math.max(0.3, Number(s.opacity)))
         if (typeof s.sound === 'boolean') settings.sound = s.sound
         if (isFinite(Number(s.volume))) settings.volume = Math.min(1, Math.max(0, Number(s.volume)))
-        const { fps, bubbleFontSize, bubbleScale, voiceQueueMode, voiceQueues } = normalizeSettings(s, settings)
-        Object.assign(settings, { fps, bubbleFontSize, bubbleScale, voiceQueueMode, voiceQueues })
+        const { fps, bubbleFontSize, statusFontSize, statusOpacity, bubbleScale, voiceQueueMode, voiceQueues } = normalizeSettings(s, settings)
+        Object.assign(settings, { fps, bubbleFontSize, statusFontSize, statusOpacity, bubbleScale, voiceQueueMode, voiceQueues })
         layout()
         repositionForAnchor()
         resolveFlip()

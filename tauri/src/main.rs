@@ -217,7 +217,7 @@ async fn launch_agent(agent: launch::Agent, app: AppHandle) -> Result<Value, Str
 fn smoke_preview(
     overlay: State<'_, platform::Overlay>,
     options: State<'_, Options>,
-) -> Result<Option<(i32, u32, u64)>, String> {
+) -> Result<Option<(i32, u32, u64, Option<u8>)>, String> {
     if !options.smoke {
         return Err("Window inspection requires smoke mode.".into());
     }
@@ -233,6 +233,18 @@ fn drag_preview(
     match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => overlay.drag(bytes).map_err(|e| e.to_string()),
         _ => Err("expected drag bitmap".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn status_preview(
+    overlay: State<'_, platform::Overlay>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => overlay.status(bytes).map_err(|e| e.to_string()),
+        _ => Err("expected status bitmap".into()),
     }
 }
 
@@ -670,6 +682,8 @@ fn main() {
             clip_overlay,
             #[cfg(target_os = "linux")]
             drag_preview,
+            #[cfg(target_os = "linux")]
+            status_preview,
             #[cfg(target_os = "linux")]
             smoke_preview,
             smoke_cursor_passthrough,
