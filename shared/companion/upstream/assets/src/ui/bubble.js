@@ -67,10 +67,17 @@ export function createBubble(deps) {
   const voice = createLayer(deps, false, arrange)
   const progress = createLayer(deps, true, arrange)
   const layers = [progress, voice]
+  let previous = []
 
   function arrange() {
     if (!deps.pet.pos) return
     const visible = layers.filter(layer => layer.isShown())
+    // Let the departing bubble shrink before its neighbour moves into the gap.
+    const delay = visible.length < previous.length ? 120 : 0
+    const retained = visible.length !== previous.length ? previous : []
+    const place = (layer, top, below, scale = 1) =>
+      layer.place(center, top, below, scale, retained.includes(layer) ? delay : null)
+    previous = visible
     if (!visible.length) return
     const bounds = deps.getPetBounds?.() ?? {
       left: deps.pet.pos.x, top: deps.pet.pos.y, width: deps.size().w, height: deps.size().h,
@@ -83,8 +90,8 @@ export function createBubble(deps) {
     // When neither side fits the stack, keep the pet between the two bubbles.
     if (visible.length === 2 && height > Math.max(above, below) &&
         progress.height() <= above && voice.height() <= below) {
-      progress.place(center, bounds.top - progress.height() - 2, false)
-      voice.place(center, bounds.top + bounds.height + 2, true)
+      place(progress, bounds.top - progress.height() - 2, false)
+      place(voice, bounds.top + bounds.height + 2, true)
       return
     }
     const under = height > above && below > above
@@ -93,7 +100,7 @@ export function createBubble(deps) {
     let top = under ? bounds.top + bounds.height + 2 : bounds.top - height * scale - 2
     top = Math.max(8, Math.min(top, window.innerHeight - height * scale - 8))
     for (const layer of visible) {
-      layer.place(center, top, under, scale)
+      place(layer, top, under, scale)
       top += (layer.height() + gap) * scale
     }
   }
@@ -146,16 +153,16 @@ function createLayer(deps, isProgress, arrange) {
   }
 
   function hideBubble() {
+    const wasShown = bubbleShown
     stopFollowing()
     bubbleShown = false
     taskDialogueShown = false
     bubbleEventUntil = 0
     clearTimeout(bubbleHideTimer)
     if (!isProgress) audio.stopVoice()
-    arrange()
-    if (bubbleEl) {
-      try { bubbleEl.getAnimations().forEach(function (a) { a.cancel() }) } catch (err) {}
-      bubbleEl.style.opacity = '0'
+    if (wasShown) {
+      popBubbleOut()
+      arrange()
     }
     if (bubbleTickTimer) { clearInterval(bubbleTickTimer); bubbleTickTimer = 0 }
   }
@@ -441,7 +448,10 @@ function createLayer(deps, isProgress, arrange) {
     return lines
   }
 
-  function placeBubble(centerX, top, below, scale = 1) {
+  let movement
+  function placeBubble(centerX, top, below, scale, moveDelay) {
+    // Only animate stack changes. Pointer tracking must remain frame-synchronous.
+    const before = moveDelay !== null && bubbleEl.getBoundingClientRect()
     bubbleEl.style.zoom = String(scale)
     centerX /= scale
     top = Math.round(top / scale)
@@ -459,6 +469,19 @@ function createLayer(deps, isProgress, arrange) {
       Math.max(TAIL_W / 2 + 8, bubbleW - TAIL_W / 2 - 8),
     )
     drawBubbleFrame(tailCenter, below)
+    if (before) {
+      movement?.cancel()
+      const after = bubbleEl.getBoundingClientRect()
+      const dx = (before.left - after.left) / scale
+      const dy = (before.top - after.top) / scale
+      const ratio = before.width / after.width
+      if (dx || dy || ratio !== 1) {
+        movement = bubbleEl.animate([
+          { translate: dx + 'px ' + dy + 'px', scale: String(ratio), transformOrigin: '0 0' },
+          { translate: '0px 0px', scale: '1', transformOrigin: '0 0' },
+        ], { duration: 260, delay: moveDelay, fill: 'backwards', easing: 'cubic-bezier(.22,.8,.3,1)' })
+      }
+    }
   }
 
   function refreshBubble() {
@@ -504,17 +527,17 @@ function createLayer(deps, isProgress, arrange) {
   }
 
   function popBubbleOut() {
-    stopFollowing()
     if (!bubbleEl) return
+    const current = getComputedStyle(bubbleEl)
+    const start = { opacity: current.opacity, transform: current.transform }
     try {
-      bubbleEl.getAnimations().forEach(function (a) { a.cancel() })
+      bubbleEl.getAnimations().forEach(a => { if (a !== movement) a.cancel() })
       bubbleEl.animate([
-        { opacity: 1, transform: 'scale(1,1)' },
+        start,
         { opacity: 0, transform: 'scale(.92,.94) translateY(4px)' },
-      ], { duration: 180, easing: 'ease-in', fill: 'forwards' }).onfinish = arrange
+      ], { duration: 180, easing: 'ease-in' })
     } catch (err) {}
     bubbleEl.style.opacity = '0'
-    if (!bubbleEl.getAnimations?.().length) arrange()
   }
 
   function showInteraction() {
@@ -582,9 +605,7 @@ function createLayer(deps, isProgress, arrange) {
         }
         // 事件文字已过期 → 直接收气泡（不显示常规内容）
         if (bubbleMode === 'event' && Date.now() > bubbleEventUntil) {
-          bubbleShown = false
-          popBubbleOut()
-          clearInterval(bubbleTickTimer); bubbleTickTimer = 0
+          hideBubble()
           return
         }
         refreshBubble()
@@ -594,13 +615,7 @@ function createLayer(deps, isProgress, arrange) {
 
   function scheduleHide(delay) {
     clearTimeout(bubbleHideTimer)
-    bubbleHideTimer = setTimeout(function () {
-      bubbleShown = false
-      taskDialogueShown = false
-      audio.stopVoice()
-      popBubbleOut()
-      if (bubbleTickTimer) { clearInterval(bubbleTickTimer); bubbleTickTimer = 0 }
-    }, delay)
+    bubbleHideTimer = setTimeout(hideBubble, delay)
   }
 
   function dispose() {

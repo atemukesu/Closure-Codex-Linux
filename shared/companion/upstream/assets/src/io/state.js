@@ -83,6 +83,7 @@ export function createState(deps) {
     const now = Date.now()
     const newTurn = (s.turnStartSeq ?? 0) > (prev?.turnStartSeq ?? 0)
     const active = s.work?.active ?? Boolean(layers.work)
+    deps.setWorking?.(active && !s.work?.codex?.waiting)
     const ended = prev && s.turnEnd?.seq > (prev.turnEnd?.seq ?? 0)
     const codexEnd = ended && s.turnEnd.host === 'codex' && !active
     deps.syncTask?.(s.work, codexEnd ? s.turnEnd.kind : null, focusChanged)

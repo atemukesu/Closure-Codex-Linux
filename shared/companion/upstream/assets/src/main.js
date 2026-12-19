@@ -62,6 +62,26 @@ import { createState } from './io/state.js'
   canvas.style.cssText = 'display:block;width:100%;height:100%;transition:transform .28s ease'
   host.appendChild(canvas)
 
+  // Pixel terminal with bat wings. Keep the prompt readable when the pet flips.
+  const badge = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  badge.id = 'dsh-closure-pet-working'
+  badge.setAttribute('viewBox', '0 0 26 16')
+  badge.setAttribute('shape-rendering', 'crispEdges')
+  badge.setAttribute('aria-label', '工作中')
+  badge.style.cssText = 'display:none;position:absolute;left:2%;top:23%;width:18%;height:auto'
+  badge.innerHTML = `
+    <path fill="#251f35" d="M7 0H19V1H20V4H22V3H26V7H25V10H23V9H22V11H20V14H19V15H17V16H9V15H7V14H6V11H4V9H3V10H1V7H0V3H4V4H6V1H7Z"/>
+    <path fill="#f06c86" d="M1 4H4V5H6V9H5V8H3V7H2V6H1Z M25 4H22V5H20V9H21V8H23V7H24V6H25Z"/>
+    <path fill="#ede7ff" d="M7 1H19V13H7Z"/>
+    <path fill="#413957" d="M8 3H18V12H8Z"/>
+    <path fill="#ff7790" d="M8 1H10V2H8Z M10 14H16V15H10Z"/>
+    <path fill="#8af5ff" d="M9 5H11V6H12V7H13V8H12V9H11V10H9V9H10V8H11V7H10V6H9Z"/>
+    <path fill="#fff4bd" d="M13 9H17V10H13Z"/>`
+  host.appendChild(badge)
+  badge.lastElementChild.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: 520, direction: 'alternate', iterations: Infinity, easing: 'steps(2, jump-none)',
+  })
+
   var note = document.createElement('div')
   note.style.cssText = `display:none;font:11px/1.4 ${PET_FONT};color:#ff8f8f;text-align:center;max-width:280px;white-space:pre-line;overflow-wrap:anywhere`
   host.appendChild(note)
@@ -133,7 +153,7 @@ import { createState } from './io/state.js'
 
   // ————————————————————— 位置 / 吸附 / 翻转 —————————————————————
   // 实现在 ui/layout.js（工厂）；这里解构出来，保持调用点不变。
-  var layoutUi = createLayout({ host: host, canvas: canvas, settings: settings, pet: pet })
+  var layoutUi = createLayout({ host, canvas, badge, settings, pet })
   var size = layoutUi.size
   var clampPos = layoutUi.clampPos
   var applyPosition = layoutUi.applyPosition
@@ -488,6 +508,9 @@ import { createState } from './io/state.js'
     getState: function () { return stateApi ? stateApi.getState() : null }, pet: pet, size: size, settings: settings,
   })
   stateApi = createState({
+    setWorking(active) {
+      badge.style.display = active ? 'block' : 'none'
+    },
     layers: layers, playOverlay: playOverlay, syncAnimation: syncAnimation,
     showBubble: showBubble, hideDialogue: bubbleApi.hideDialogue, refreshBubble: refreshBubble, playSound: playSound,
     showDialogue: bubbleApi.showDialogue,

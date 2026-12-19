@@ -34,10 +34,12 @@ export function createLayout(deps) {
     if (pet.flipped === value) return
     pet.flipped = value
     canvas.style.transform = value ? 'scaleX(-1)' : ''
+    deps.badge.style.left = value ? '80%' : '2%'
   }
 
   function applyOpacity() {
     canvas.style.opacity = String(settings.opacity)
+    deps.badge.style.opacity = String(settings.opacity)
   }
 
   // 镜像设置：auto = 贴左缘朝内翻转；always / never = 固定

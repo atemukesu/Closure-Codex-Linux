@@ -134,6 +134,12 @@ if (new URLSearchParams(location.search).has('linux')) {
     // Only the panel receives input on the CEF window.
     scan(spans, document.getElementById('dsh-closure-pet-settings'))
     const interactive = spans.length
+    const badge = document.getElementById('dsh-closure-pet-working')
+    scan(spans, badge, (ctx, w, h) => {
+      const box = badge.viewBox.baseVal
+      ctx.scale(w / box.width, h / box.height)
+      ctx.fill(new Path2D(badge.firstElementChild.getAttribute('d')))
+    })
     for (const id of ['dsh-closure-pet-progress', 'dsh-closure-pet-bubble']) {
       const bubble = document.getElementById(id)
       scan(spans, bubble, (ctx, w, h) => {

@@ -145,6 +145,8 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     await sleep(380)
     const upper = document.getElementById('dsh-closure-pet-progress')
     const lower = document.getElementById('dsh-closure-pet-bubble')
+    const badge = document.getElementById('dsh-closure-pet-working')
+    check(badge?.checkVisibility() && badge.getBoundingClientRect().width > 0, 'Missing work badge')
     const checkStack = () => {
       check(upper.getBoundingClientRect().bottom < lower.getBoundingClientRect().top, 'Voice bubble must stay below Codex')
       check(lower.textContent === '博士，今天也辛苦啦！' && !text().includes('博士'), 'Speech and progress were mixed')
@@ -167,12 +169,20 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     update()
     checkStack()
     check(text().includes('进行中 · cargo test codex') && !text().includes('bubble.js'), 'Missing current test target')
+    pet.showBubble('博士，今天也辛苦啦！', 750)
+    const stackedTop = upper.getBoundingClientRect().top
+    await sleep(990)
+    const movingTop = upper.getBoundingClientRect().top
+    await sleep(350)
+    check(stackedTop < movingTop && movingTop < upper.getBoundingClientRect().top,
+      'Progress must glide into the space left by speech')
     pet.showBubble('博士，今天也辛苦啦！', 8000)
     for (let i = 0; i < 5; i++) {
       await sleep(1050)
       update()
     }
     check(upper.style.opacity === '0' && lower.style.opacity === '1', 'Unchanged progress should hide independently')
+    check(badge.checkVisibility(), 'Work badge disappeared with progress')
     progress.detail = { label: 'cargo test codex', failed: true }
     update()
     check(upper.style.opacity === '1', 'New progress did not restore the bubble')
@@ -181,11 +191,13 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     check(text().includes('正在回复'), 'Missing Codex output status')
     pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex: { ...codex, waiting: true } } })
     check(text().includes('等你回复'), 'Missing Codex question')
+    check(!badge.checkVisibility(), 'Work badge visible while waiting')
     const focused = { ...state, closureCompanion: { ...state.closureCompanion, focusKey: 'chat' } }
     pet.applyState({ ...focused, work: { active: true, mode: 'thinking', codex } })
     pet.applyState({ ...focused, turnEnd: { seq: 1, kind: 'completed', host: 'codex' } })
     check(text().includes('本轮已完成') && !text().includes('修改文件'), 'Missing Codex completion')
     check(pet.layers.overlay === 'Happy', 'Missing completion celebration')
+    check(!badge.checkVisibility(), 'Work badge visible after completion')
     pet.applyState({ ...focused, turnEnd: { seq: 2, kind: 'interrupted', host: 'codex' } })
     check(text().includes('本轮已中断'), 'Missing interrupted status')
     pet.applyState({ ...focused, turnEnd: { seq: 3, kind: 'error', host: 'codex' } })
