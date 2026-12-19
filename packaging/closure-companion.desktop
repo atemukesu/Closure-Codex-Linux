@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Closure Companion
+Name[zh_CN]=可露希尔桌宠
+Exec=closure-companion
+Icon=closure-companion
+Terminal=false
+Categories=Utility;

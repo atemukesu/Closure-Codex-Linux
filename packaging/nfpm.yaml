@@ -1,0 +1,72 @@
+name: closure-companion
+arch: amd64
+platform: linux
+version: ${VERSION}
+maintainer: atemukesu <atemukesu@users.noreply.github.com>
+description: Closure Companion desktop pet for Linux
+homepage: https://github.com/atemukesu/Closure-Codex-Linux
+
+contents:
+  - src: tauri/target/release/closure-companion-tauri
+    dst: /opt/closure-companion/closure-companion-tauri
+    file_info:
+      mode: 0755
+  - type: symlink
+    src: /opt/closure-companion/closure-companion-tauri
+    dst: /usr/bin/closure-companion
+  - src: tauri/target/release/chrome-sandbox
+    dst: /opt/closure-companion/chrome-sandbox
+    file_info:
+      mode: 04755
+  - src: tauri/target/release/lib*.so*
+    dst: /opt/closure-companion/
+  - src: tauri/target/release/*.pak
+    dst: /opt/closure-companion/
+  - src: tauri/target/release/locales/*.pak
+    dst: /opt/closure-companion/locales/
+  - src: tauri/target/release/icudtl.dat
+    dst: /opt/closure-companion/icudtl.dat
+  - src: tauri/target/release/v8_context_snapshot.bin
+    dst: /opt/closure-companion/v8_context_snapshot.bin
+  - src: tauri/target/release/vk_swiftshader_icd.json
+    dst: /opt/closure-companion/vk_swiftshader_icd.json
+  - src: tauri/target/release/CREDITS.html
+    dst: /usr/share/doc/closure-companion/CREDITS.html
+  - src: THIRD-PARTY-NOTICES.md
+    dst: /usr/share/doc/closure-companion/THIRD-PARTY-NOTICES.md
+  - src: shared/companion/upstream/icon.png
+    dst: /usr/share/pixmaps/closure-companion.png
+  - src: packaging/closure-companion.desktop
+    dst: /usr/share/applications/closure-companion.desktop
+
+overrides:
+  deb:
+    depends:
+      - libgtk-4-1 (>= 4.14)
+      - libsqlite3-0
+      - libasound2t64
+      - libnss3
+      - libcups2t64
+      - libgbm1
+      - libx11-6
+      - libxext6
+  rpm:
+    depends:
+      - gtk4 >= 4.14
+      - sqlite-libs
+      - alsa-lib
+      - nss
+      - cups-libs
+      - mesa-libgbm
+      - libX11
+      - libXext
+  archlinux:
+    depends:
+      - gtk4>=4.14
+      - sqlite
+      - alsa-lib
+      - nss
+      - libcups
+      - mesa
+      - libx11
+      - libxext

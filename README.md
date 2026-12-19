@@ -6,6 +6,10 @@
 
 ## Linux 快速上手
 
+向 `linux` 分支推送时，只有最新提交的消息包含 `[please ci-release]` 才会执行 [Linux 打包工作流](.github/workflows/linux-release.yml)。构建成功后，在 GitHub Actions 对应运行的 Artifacts 中下载 Debian 系的 `.deb`、Fedora 系的 `.rpm` 或 Arch 系的 `.pkg.tar.zst`（均为 x86_64）。解压下载的 ZIP 并安装其中的软件包后，可从应用菜单或通过 `closure-companion` 启动。
+
+### 从源码构建
+
 需要 X11 或 XWayland、Rust、CMake、C++ 编译器、pkg-config、GTK 4、SQLite 3、ALSA 和 X11 开发库。首次构建会下载匹配的 CEF 156。请保留生成目录中的 `libcef.so`、`locales/` 和配套资源。
 
 ```sh
