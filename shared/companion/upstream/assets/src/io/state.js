@@ -146,6 +146,7 @@ export function createState(deps) {
         (inputScene === 'question' || inputScene === 'answer') && deps.showDialogue(inputScene)
       if (curTurnEnd > prevTurnEnd) {
         if (kind === 'completed') {
+          playSound('coin')
           if (deps.syncTask && codexEnd) playOverlay('Happy')
           if (canSpeak && !inputSpoken) {
             if (s.closureCompanion) deps.showDialogue('completion')
