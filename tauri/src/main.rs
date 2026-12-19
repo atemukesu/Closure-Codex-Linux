@@ -9,6 +9,8 @@ mod desktop;
 mod install;
 mod launch;
 mod linked;
+#[cfg(target_os = "linux")]
+mod opencode;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod platform;
@@ -444,6 +446,29 @@ fn start_runtime(app: &AppHandle, local: &Path) {
             thread::sleep(Duration::from_secs(1));
         }
     });
+    #[cfg(target_os = "linux")]
+    {
+        let opencode_app = app.clone();
+        let opencode_local = local.to_path_buf();
+        thread::spawn(move || {
+            let mut opencode = opencode::Opencode::default();
+            let mut enabled = false;
+            loop {
+                let needed = opencode_app.state::<Runtime>().get().opencode_linked;
+                if needed {
+                    let host = opencode.tick(&opencode_local);
+                    opencode_app.state::<Hub>().set(linked::OPENCODE, host);
+                } else if enabled {
+                    opencode = opencode::Opencode::default();
+                    opencode_app
+                        .state::<Hub>()
+                        .set(linked::OPENCODE, Host::default());
+                }
+                enabled = needed;
+                thread::sleep(Duration::from_secs(1));
+            }
+        });
+    }
     if cfg!(windows) {
         start_other_integrations(app, local);
     }

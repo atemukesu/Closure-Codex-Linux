@@ -47,6 +47,9 @@ function accountLines(account) {
     const values = modelQuotaLines({ quota: account.quota })
     return values.length ? values.map(line => prefix + ' ' + line) : ['Antigravity：模型额度暂不可用']
   }
+  if (account.host === 'opencode') {
+    return ['OpenCode：暂不查询账户额度']
+  }
   const message = { 'signed-out': '未登录官方账号', unavailable: '官方余额暂不可用', disconnected: '等待连接', checking: '正在查询余额' }[account.accountStatus] || '等待官方余额'
   return [`${prefix}：${message}`]
 }
@@ -87,7 +90,7 @@ export function createBubble(deps) {
   }
 
   function syncTask(work, end, focusChanged) {
-    const info = work?.active && work.codex
+    const info = work?.active && (work.codex || work.opencode)
     if (info || end || focusChanged) {
       clearTimeout(endTimer)
       bar.hidden = !(info || end) || !deps.settings.bubble

@@ -63,10 +63,13 @@ export function createPanel(deps) {
       return button
     }
 
+    const linux = new URLSearchParams(location.search).has('linux')
     const agents = [['codex', 'Codex'], ['dsh', 'DSH'], ['workbuddy', 'WorkBuddy'], ['antigravity', 'Antigravity']]
-    if (new URLSearchParams(location.search).has('linux')) agents.splice(1)
+    if (linux) agents.splice(1, agents.length - 1, ['opencode', 'OpenCode'])
     const runtimeControls = {}
+    const linkButtons = new Map()
     const agentRows = new Map()
+    let linkValue = deps.standalone ? 'off' : 'codex'
     let busy = false
     const runtimeStatus = document.createElement('div')
     runtimeStatus.setAttribute('role', 'status')
@@ -74,10 +77,21 @@ export function createPanel(deps) {
     function disableRuntime(disabled) {
       busy = disabled
       for (const input of Object.values(runtimeControls)) input.disabled = disabled
+      for (const button of linkButtons.values()) button.disabled = disabled
       for (const { button } of agentRows.values()) if (button) button.disabled = disabled
+    }
+    function syncLinkButtons(value) {
+      linkValue = value
+      for (const [option, button] of linkButtons) {
+        const selected = option === value
+        button.style.background = selected ? 'rgba(125,134,255,.85)' : 'transparent'
+        button.style.color = selected ? '#fff' : '#cfd6e6'
+        button.setAttribute('aria-pressed', String(selected))
+      }
     }
     function syncRuntime(value, announce = true) {
       for (const [key, input] of Object.entries(runtimeControls)) input.checked = value[key] === true
+      if (linux) syncLinkButtons(value.opencodeLinked ? 'opencode' : value.codexLinked ? 'codex' : 'off')
       for (const [agent, { name, status }] of agentRows) {
         const connection = value.integrations?.[agent]?.status
         status.textContent = name + '：' + (connection === 'connected' ? '已连接'
@@ -100,8 +114,7 @@ export function createPanel(deps) {
       }
     }
     if (deps.setRuntimeSetting) {
-      const toggles = agents.map(([agent, name]) => [agent + 'Linked', name + ' 联动'])
-      for (const [key, label] of [['themeEnabled', '启用主题'], ...toggles, ['showOutsideCodex', '在桌面和其他软件中显示'], ['startAtLogin', '开机自启']]) {
+      function runtimeToggle(key, label) {
         const settingRow = row(label)
         const checkbox = document.createElement('input')
         checkbox.type = 'checkbox'
@@ -126,6 +139,54 @@ export function createPanel(deps) {
         })
         settingRow.appendChild(checkbox)
       }
+
+      async function selectLink(option) {
+        if (busy || option === linkValue) return
+        const previous = linkValue
+        const call = option === 'off'
+          ? [previous === 'opencode' ? 'opencodeLinked' : 'codexLinked', false]
+          : [option === 'opencode' ? 'opencodeLinked' : 'codexLinked', true]
+        disableRuntime(true)
+        runtimeStatus.textContent = ''
+        syncLinkButtons(option)
+        try {
+          const result = await deps.setRuntimeSetting(call[0], call[1])
+          if (!result?.ok) throw new Error(result?.error || '设置未保存，请重试。')
+          syncRuntime(result)
+        } catch (error) {
+          syncLinkButtons(previous)
+          runtimeStatus.textContent = error.message
+        } finally {
+          disableRuntime(false)
+          positionPanel()
+        }
+      }
+
+      runtimeToggle('themeEnabled', '启用主题')
+      if (linux) {
+        const settingRow = row('联动')
+        const segBox = document.createElement('span')
+        segBox.setAttribute('role', 'group')
+        segBox.setAttribute('aria-label', '联动')
+        segBox.style.cssText = 'display:inline-flex;border:1px solid rgba(255,255,255,.18);border-radius:7px;overflow:hidden'
+        ;[['off', '不启用'], ['opencode', 'OpenCode'], ['codex', 'Codex']].forEach(([option, label]) => {
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.textContent = label
+          button.dataset.linkOption = option
+          button.setAttribute('aria-label', '联动：' + label)
+          button.style.cssText = 'padding:3px 7px;border:0;background:transparent;color:#cfd6e6;font:inherit;cursor:pointer'
+          button.addEventListener('click', () => selectLink(option))
+          linkButtons.set(option, button)
+          segBox.appendChild(button)
+        })
+        syncLinkButtons(linkValue)
+        settingRow.appendChild(segBox)
+      } else {
+        for (const [agent, name] of agents) runtimeToggle(agent + 'Linked', name + ' 联动')
+      }
+      runtimeToggle('showOutsideCodex', '在桌面和其他软件中显示')
+      runtimeToggle('startAtLogin', '开机自启')
       for (const [agent, name] of agents) {
         const statusRow = row(name + '：等待连接')
         const status = statusRow.firstElementChild

@@ -104,7 +104,7 @@ fn shorten(text: &str, limit: usize) -> String {
     result
 }
 
-fn summary(text: &str) -> Option<String> {
+pub(crate) fn summary(text: &str) -> Option<String> {
     let text = text.split("```").next()?.replace(['`', '*'], "");
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = line.to_ascii_lowercase();
@@ -127,14 +127,14 @@ fn summary(text: &str) -> Option<String> {
     Some(shorten(&line, 56))
 }
 
-fn filename(path: &str) -> Option<String> {
+pub(crate) fn filename(path: &str) -> Option<String> {
     let name = path.rsplit(['/', '\\']).next()?;
     (!name.is_empty() && !name.chars().any(char::is_control)).then(|| shorten(name, 40))
 }
 
 // Only expose the executable name and one simple argument. Never scan later
 // lines for a command: they can be script bodies or heredoc data.
-fn command_label(raw: &str) -> Option<String> {
+pub(crate) fn command_label(raw: &str) -> Option<String> {
     let mut outer = shlex::Shlex::new(raw);
     let shell = outer.next()?;
     let script = if matches!(shell.rsplit('/').next()?, "sh" | "bash" | "zsh" | "dash")

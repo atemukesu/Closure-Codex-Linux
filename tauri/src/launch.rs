@@ -114,6 +114,7 @@ pub enum Agent {
     Dsh,
     WorkBuddy,
     Antigravity,
+    Opencode,
 }
 
 impl Agent {
@@ -123,6 +124,7 @@ impl Agent {
             Self::Dsh => "dshLinked",
             Self::WorkBuddy => "workbuddyLinked",
             Self::Antigravity => "antigravityLinked",
+            Self::Opencode => "opencodeLinked",
         }
     }
 
@@ -135,17 +137,21 @@ impl Agent {
         #[cfg(target_os = "linux")]
         {
             let _ = owner;
-            if !matches!(self, Self::Codex) {
-                return Err("Linux 目前仅支持 Codex（ChatGPT）。".into());
-            }
-            return platform::launch_codex(&installs.local, theme_enabled);
+            return match self {
+                Self::Codex => platform::launch_codex(&installs.local, theme_enabled),
+                Self::Opencode => platform::launch_opencode(),
+                _ => Err("Linux 目前仅支持 Codex（ChatGPT）与 OpenCode。".into()),
+            };
         }
         #[cfg(windows)]
-        self.theme(
-            installs,
-            if theme_enabled { "enable" } else { "link" },
-            owner,
-        )
+        match self {
+            Self::Opencode => Err("Windows 版暂不支持 OpenCode 联动。".into()),
+            _ => self.theme(
+                installs,
+                if theme_enabled { "enable" } else { "link" },
+                owner,
+            ),
+        }
     }
 
     #[cfg(windows)]
@@ -155,6 +161,7 @@ impl Agent {
             Self::Dsh => ("DSH", "dsh/desktop.cjs"),
             Self::WorkBuddy => ("WorkBuddy", "workbuddy/lib/launcher.cjs"),
             Self::Antigravity => ("Antigravity", "antigravity/theme.cjs"),
+            Self::Opencode => return Err("Windows 版暂不支持 OpenCode 联动。".into()),
         };
         let directory = installs.local.join("ClosureCompanionTauri/themes");
         install_theme_files(&directory)

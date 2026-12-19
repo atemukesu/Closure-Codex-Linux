@@ -1,6 +1,7 @@
 //! Read-only task feed for Linux ChatGPT, including ordinary desktop launches.
 mod progress;
 pub use progress::progress;
+pub(crate) use progress::{command_label, filename, summary};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;

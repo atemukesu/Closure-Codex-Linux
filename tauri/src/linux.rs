@@ -89,6 +89,40 @@ pub fn codex_window(path: &Path) -> bool {
     executable().as_deref() == Some(path)
 }
 
+fn opencode_cmdline(cmdline: &[u8]) -> bool {
+    cmdline.split(|byte| *byte == 0).any(|arg| {
+        arg.ends_with(b"/opencode-desktop/app.asar")
+            || arg.ends_with(b"/opencode-desktop/resources/app.asar")
+            || arg.ends_with(b"/opencode/resources/app.asar")
+    })
+}
+
+fn opencode_window(pid: u32) -> bool {
+    fs::read(format!("/proc/{pid}/cmdline"))
+        .ok()
+        .is_some_and(|cmdline| opencode_cmdline(&cmdline))
+}
+
+fn opencode_running() -> bool {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry.file_name().to_string_lossy().parse::<u32>().is_ok()
+            && fs::read(entry.path().join("cmdline"))
+                .is_ok_and(|cmdline| opencode_cmdline(&cmdline))
+    })
+}
+
+fn opencode_executable() -> Option<PathBuf> {
+    let path = env::var_os("CLOSURE_OPENCODE_EXE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/bin/opencode-desktop"));
+    path.is_absolute()
+        .then(|| path.canonicalize().ok())
+        .flatten()
+}
+
 // Match the loopback socket inode to an open descriptor of the expected executable.
 pub fn owns_listener(port: u16, application: &Path) -> bool {
     let Ok(table) = fs::read_to_string("/proc/net/tcp") else {
@@ -123,7 +157,9 @@ pub fn owns_listener(port: u16, application: &Path) -> bool {
 }
 
 pub fn foreground_bounds(settings: Settings, _: &Installs) -> Option<(i32, i32, u32, u32)> {
-    if settings.linked() && !settings.codex_linked {
+    let opencode_allowed = settings.opencode_linked;
+    let codex_allowed = !opencode_allowed && (!settings.linked() || settings.codex_linked);
+    if settings.linked() && !codex_allowed && !opencode_allowed {
         return None;
     }
     let (conn, screen) = x11rb::connect(None).ok()?;
@@ -140,7 +176,12 @@ pub fn foreground_bounds(settings: Settings, _: &Installs) -> Option<(i32, i32, 
     };
     let window = property(root, b"_NET_ACTIVE_WINDOW")?;
     let pid = property(window, b"_NET_WM_PID")?;
-    if !codex_window(&fs::read_link(format!("/proc/{pid}/exe")).ok()?) {
+    let codex = codex_allowed
+        && fs::read_link(format!("/proc/{pid}/exe"))
+            .ok()
+            .is_some_and(|path| codex_window(&path));
+    let opencode = opencode_allowed && opencode_window(pid);
+    if !codex && !opencode {
         return None;
     }
     let size = conn.get_geometry(window).ok()?.reply().ok()?;
@@ -470,6 +511,16 @@ pub fn launch_codex(local: &Path, theme: bool) -> Result<(), String> {
     launch(local, &home, theme).map_err(|e| format!("Codex 启动失败（{e}）"))
 }
 
+pub fn launch_opencode() -> Result<(), String> {
+    if opencode_running() {
+        return Ok(());
+    }
+    let exe = opencode_executable()
+        .ok_or("找不到 OpenCode 桌面版，请安装 OpenCode 或设置 CLOSURE_OPENCODE_EXE")?;
+    detached(Command::new(exe).arg("--ozone-platform=x11"))
+        .map_err(|e| format!("OpenCode 启动失败（{e}）"))
+}
+
 fn launch(local: &Path, home: &Path, theme: bool) -> io::Result<()> {
     let exe =
         executable().ok_or_else(|| io::Error::other("找不到 ChatGPT，请设置 CLOSURE_CODEX_EXE"))?;
@@ -531,6 +582,20 @@ fn launch(local: &Path, home: &Path, theme: bool) -> io::Result<()> {
         &root.join("session.json"),
         &json!({"running":true,"executable":exe,"port":port,"browser":browser,"codexHome":home}),
     )
+}
+
+#[test]
+fn opencode_window_detection_checks_the_desktop_asar_argument() {
+    assert!(opencode_cmdline(
+        b"/usr/lib/electron44/electron\0/usr/lib/opencode-desktop/app.asar\0"
+    ));
+    assert!(opencode_cmdline(
+        b"/opt/opencode/electron\0/opt/opencode-desktop/resources/app.asar\0"
+    ));
+    assert!(!opencode_cmdline(
+        b"/usr/lib/electron44/electron\0/usr/lib/other/app.asar\0"
+    ));
+    assert!(!opencode_cmdline(b"/usr/bin/opencode\0serve\0--service\0"));
 }
 
 #[test]

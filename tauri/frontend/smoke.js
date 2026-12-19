@@ -8,14 +8,20 @@ function check(value, message) {
 
 export async function smoke(pet, parameters, untouchedAtLoad) {
   const invoke = window.__TAURI__.core.invoke
+  const linux = parameters.has('linux')
   const saved = await invoke('runtime_settings')
   const agents = [['codex', 'Codex']]
-  if (!parameters.has('linux')) agents.push(['dsh', 'DSH'], ['workbuddy', 'WorkBuddy'], ['antigravity', 'Antigravity'])
+  if (linux) agents.push(['opencode', 'OpenCode'])
+  else agents.push(['dsh', 'DSH'], ['workbuddy', 'WorkBuddy'], ['antigravity', 'Antigravity'])
   for (const key of ['themeEnabled', ...agents.map(([agent]) => agent + 'Linked'), 'showOutsideCodex', 'startAtLogin']) {
     const enabled = !saved[key]
     check((await invoke('set_runtime_setting', { key, enabled })).ok, 'Runtime toggle did not save: ' + key)
     check((await invoke('runtime_settings'))[key] === enabled, 'Runtime toggle did not update: ' + key)
     check((await invoke('set_runtime_setting', { key, enabled: saved[key] })).ok, 'Runtime toggle did not restore: ' + key)
+  }
+  if (linux) {
+    check((await invoke('set_runtime_setting', { key: 'opencodeLinked', enabled: saved.opencodeLinked })).ok, 'Runtime restore failed: opencodeLinked')
+    check((await invoke('set_runtime_setting', { key: 'codexLinked', enabled: saved.codexLinked })).ok, 'Runtime restore failed: codexLinked')
   }
   const state = await invoke('linked_state')
   check(Array.isArray(state.closureCompanion.accounts) && state.turnEnd.seq === 0, 'Missing integration state')
@@ -45,10 +51,19 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
   }
   check(panel.firstElementChild?.querySelector('input[aria-label="启用主题"][type="checkbox"]'), 'Missing theme switch at the top of the menu')
   check(![...panel.querySelectorAll('summary')].some(element => element.textContent === '恢复原外观'), 'Old appearance restore menu is still present')
-  for (const [, name] of agents) check(panel.querySelector(`input[aria-label="${name} 联动"][type="checkbox"]`), name + ' linkage toggle is unavailable')
+  if (linux) {
+    for (const label of ['不启用', 'OpenCode', 'Codex']) {
+      check(panel.querySelector(`button[aria-label="联动：${label}"]`), 'Missing ' + label + ' linkage switch option')
+    }
+    for (const [, name] of agents) {
+      check(!panel.querySelector(`input[aria-label="${name} 联动"][type="checkbox"]`), name + ' should use the linkage switch')
+    }
+  } else {
+    for (const [, name] of agents) check(panel.querySelector(`input[aria-label="${name} 联动"][type="checkbox"]`), name + ' linkage toggle is unavailable')
+  }
   check(!panel.querySelector('input[aria-label="工具失败提示"]'), 'Old tool failure setting is still present')
   check(panel.textContent.includes('中键点击桌宠查看'), 'Account balance hint is missing')
-  if (parameters.has('linux')) {
+  if (linux) {
     const slider = panel.querySelector('input[aria-label="状态栏字号"]')
     const opacity = panel.querySelector('input[aria-label="状态栏透明度"]')
     const bar = document.getElementById('dsh-closure-pet-status')
@@ -68,6 +83,22 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
       check(getComputedStyle(bar).fontSize === size + 'px' && pet.settings.bubbleFontSize === bubbleFontSize,
         'Status font should update independently of dialogue')
       check(JSON.parse(localStorage.getItem('dshcl-settings')).statusFontSize === size, 'Status font was not saved')
+    }
+    for (const [label, key] of [['OpenCode', 'opencodeLinked'], ['Codex', 'codexLinked'], ['不启用', null]]) {
+      const button = panel.querySelector(`button[aria-label="联动：${label}"]`)
+      for (let attempt = 0; button.disabled && attempt < 40; attempt++) await sleep(25)
+      button.click()
+      let updated
+      const selected = current => key
+        ? current[key] && !current[key === 'codexLinked' ? 'opencodeLinked' : 'codexLinked']
+        : !current.codexLinked && !current.opencodeLinked
+      for (let attempt = 0; attempt < 40; attempt++) {
+        updated = await invoke('runtime_settings')
+        if (selected(updated) && !button.disabled) break
+        await sleep(25)
+      }
+      check(selected(updated), 'Linkage switch did not select ' + label)
+      check(button.getAttribute('aria-pressed') === 'true', 'Linkage switch did not mark ' + label)
     }
   }
   const done = [...panel.querySelectorAll('button')].find(button => button.textContent === '完成')
@@ -105,22 +136,24 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
   check(!audio.getVoiceState(), 'Native voice preview did not stop')
 
   pet.hideBubble()
+  const accounts = [{
+    host: 'codex', name: 'Codex', connected: true, source: 'official',
+    quota: [{ minutes: 300, remaining: 76.5 }],
+    credits: { balance: '42' },
+  }, {
+    host: 'workbuddy', name: 'WorkBuddy', connected: true, accountStatus: 'ready', credits: {balance:'0'},
+  }, {
+    host: 'antigravity', name: 'Antigravity', connected: true, accountStatus: 'ready',
+    quota: [{ minutes: 10080, remaining: 60 }],
+  }]
+  const accountLines = ['5小时额度还剩76.5%', 'ChatGPT积分还剩42', 'WorkBuddy积分还剩0', 'Antigravity7天额度还剩60%']
+  if (parameters.has('linux')) {
+    accounts.push({ host: 'opencode', name: 'OpenCode', connected: true, quota: [] })
+    accountLines.push('OpenCode：暂不查询账户额度')
+  }
   pet.applyState({
     ...state,
-    closureCompanion: {
-      ...state.closureCompanion,
-      tokenUsage: { turn: 0, total: 4500 },
-      accounts: [{
-        host: 'codex', name: 'Codex', connected: true, source: 'official',
-        quota: [{ minutes: 300, remaining: 76.5 }],
-        credits: { balance: '42' },
-      }, {
-        host: 'workbuddy', name: 'WorkBuddy', connected: true, accountStatus: 'ready', credits: {balance:'0'},
-      }, {
-        host: 'antigravity', name: 'Antigravity', connected: true, accountStatus: 'ready',
-        quota: [{ minutes: 10080, remaining: 60 }],
-      }],
-    },
+    closureCompanion: { ...state.closureCompanion, tokenUsage: { turn: 0, total: 4500 }, accounts },
   })
   const canvas = document.querySelector('#dsh-closure-pet canvas')
   const bounds = canvas.getBoundingClientRect()
@@ -139,7 +172,7 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     return bubbleText.textContent.replace(/\s+/g, '')
   }
   const displayed = middleClick()
-  check(['5小时额度还剩76.5%', 'ChatGPT积分还剩42', 'WorkBuddy积分还剩0', 'Antigravity7天额度还剩60%'].every(line => displayed.includes(line)),
+  check(accountLines.every(line => displayed.includes(line)),
     'Middle click did not show all connected account balances')
   check(displayed.includes('这轮用了0Token') && displayed.includes('这段对话共用了4,500Token')
     && displayed.split('Token').length === 3, 'Middle click did not show the focused conversation usage exactly once')
@@ -288,6 +321,10 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     check(text().includes('本轮已中断'), 'Missing interrupted status')
     pet.applyState({ ...focused, turnEnd: { seq: 3, kind: 'error', host: 'codex' } })
     check(text().includes('本轮出错'), 'Missing failed status')
+    pet.applyState({ ...focused, work: { active: true, mode: 'thinking', opencode: { ...codex, action: 'fileRead' } } })
+    check(text().includes('查看了文件'), 'Missing OpenCode activity')
+    pet.applyState({ ...focused, turnEnd: { seq: 4, kind: 'completed', host: 'opencode' } })
+    check(text().includes('本轮已完成'), 'Missing OpenCode completion')
     await sleep(360)
     const raised = canvas.getBoundingClientRect().top
     pet.applyState(state)

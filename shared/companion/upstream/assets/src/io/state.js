@@ -83,10 +83,11 @@ export function createState(deps) {
     const now = Date.now()
     const newTurn = (s.turnStartSeq ?? 0) > (prev?.turnStartSeq ?? 0)
     const active = s.work?.active ?? Boolean(layers.work)
-    deps.setWorking?.(active && !s.work?.codex?.waiting)
+    const task = s.work?.codex ?? s.work?.opencode
+    deps.setWorking?.(active && !task?.waiting)
     const ended = prev && s.turnEnd?.seq > (prev.turnEnd?.seq ?? 0)
-    const codexEnd = ended && s.turnEnd.host === 'codex' && !active
-    deps.syncTask?.(s.work, codexEnd ? s.turnEnd.kind : null, focusChanged)
+    const taskEnd = ended && (s.turnEnd.host === 'codex' || s.turnEnd.host === 'opencode') && !active
+    deps.syncTask?.(s.work, taskEnd ? s.turnEnd.kind : null, focusChanged)
     const quotaIsLow = s.closureCompanion?.quota?.some(({ remaining }) => remaining <= 10)
     if (s.closureCompanion) {
       if (active) {
@@ -147,7 +148,7 @@ export function createState(deps) {
       if (curTurnEnd > prevTurnEnd) {
         if (kind === 'completed') {
           playSound('coin')
-          if (deps.syncTask && codexEnd) playOverlay('Happy')
+          if (deps.syncTask && taskEnd) playOverlay('Happy')
           if (canSpeak && !inputSpoken) {
             if (s.closureCompanion) deps.showDialogue('completion')
             else if (!layers.overlay) showBubble()

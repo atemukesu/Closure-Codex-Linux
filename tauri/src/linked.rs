@@ -9,9 +9,10 @@ use serde_json::{json, Map, Value};
 
 use crate::settings::{read_json, write_json, Settings};
 
-pub const HOSTS: [&str; 4] = ["codex", "dsh", "workbuddy", "antigravity"];
-const NAMES: [&str; HOSTS.len()] = ["Codex", "DSH", "WorkBuddy", "Antigravity"];
+pub const HOSTS: [&str; 5] = ["codex", "dsh", "workbuddy", "antigravity", "opencode"];
+const NAMES: [&str; HOSTS.len()] = ["Codex", "DSH", "WorkBuddy", "Antigravity", "OpenCode"];
 pub const ANTIGRAVITY: usize = 3;
+pub const OPENCODE: usize = 4;
 const SIGNALS: usize = 6;
 
 pub fn now() -> u64 {
@@ -22,11 +23,13 @@ pub fn now() -> u64 {
 }
 
 pub fn enabled(settings: Settings, host: usize) -> bool {
+    let opencode = cfg!(target_os = "linux") && settings.opencode_linked;
     [
-        settings.codex_linked,
+        settings.codex_linked && !opencode,
         settings.dsh_linked,
         settings.workbuddy_linked,
         settings.antigravity_linked,
+        opencode,
     ][host]
 }
 
@@ -288,16 +291,16 @@ pub struct Conversation {
     pub talk_until: u64,
     pub total: Option<u64>,
     pub turn_tokens: Option<u64>,
-    start: u64,
-    complete: u64,
-    tool_ok: u64,
-    tool_fail: u64,
-    errors: u64,
-    input: u64,
-    end_kind: String,
-    error: String,
-    end_reason: String,
-    scene: String,
+    pub(crate) start: u64,
+    pub(crate) complete: u64,
+    pub(crate) tool_ok: u64,
+    pub(crate) tool_fail: u64,
+    pub(crate) errors: u64,
+    pub(crate) input: u64,
+    pub(crate) end_kind: String,
+    pub(crate) error: String,
+    pub(crate) end_reason: String,
+    pub(crate) scene: String,
 }
 
 impl Conversation {

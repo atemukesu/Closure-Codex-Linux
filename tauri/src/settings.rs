@@ -19,6 +19,7 @@ pub struct Settings {
     pub dsh_linked: bool,
     pub workbuddy_linked: bool,
     pub antigravity_linked: bool,
+    pub opencode_linked: bool,
     #[serde(default = "yes")]
     pub show_outside_codex: bool,
     pub start_at_login: bool,
@@ -32,6 +33,7 @@ impl Default for Settings {
             dsh_linked: false,
             workbuddy_linked: false,
             antigravity_linked: false,
+            opencode_linked: false,
             show_outside_codex: true,
             start_at_login: false,
         }
@@ -39,8 +41,19 @@ impl Default for Settings {
 }
 
 impl Settings {
+    fn normalize(&mut self) {
+        #[cfg(target_os = "linux")]
+        if self.opencode_linked {
+            self.codex_linked = false;
+        }
+    }
+
     pub fn linked(self) -> bool {
-        self.codex_linked || self.dsh_linked || self.workbuddy_linked || self.antigravity_linked
+        self.codex_linked
+            || self.dsh_linked
+            || self.workbuddy_linked
+            || self.antigravity_linked
+            || (cfg!(target_os = "linux") && self.opencode_linked)
     }
 }
 
@@ -82,7 +95,7 @@ impl Runtime {
     pub fn load(directory: &Path, test: bool) -> io::Result<Self> {
         let pathname = directory.join("profile.json");
         let mut notices = Vec::new();
-        let profile = match read_json::<Profile>(&pathname, 1024 * 1024) {
+        let mut profile = match read_json::<Profile>(&pathname, 1024 * 1024) {
             Ok(profile) => profile,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let mut profile = Profile::default();
@@ -96,6 +109,7 @@ impl Runtime {
                 Profile::default()
             }
         };
+        profile.settings.normalize();
         if !test && super::platform::set_startup(profile.settings.start_at_login).is_err() {
             notices.push("开机自启设置未生效，请在菜单中重试。");
         }
@@ -117,14 +131,28 @@ impl Runtime {
         let mut next = old;
         match key {
             "themeEnabled" => next.theme_enabled = enabled,
-            "codexLinked" => next.codex_linked = enabled,
+            "codexLinked" => {
+                next.codex_linked = enabled;
+                #[cfg(target_os = "linux")]
+                if enabled {
+                    next.opencode_linked = false;
+                }
+            }
             "dshLinked" => next.dsh_linked = enabled,
             "workbuddyLinked" => next.workbuddy_linked = enabled,
             "antigravityLinked" => next.antigravity_linked = enabled,
+            "opencodeLinked" => {
+                next.opencode_linked = enabled;
+                #[cfg(target_os = "linux")]
+                if enabled {
+                    next.codex_linked = false;
+                }
+            }
             "showOutsideCodex" => next.show_outside_codex = enabled,
             "startAtLogin" => next.start_at_login = enabled,
             _ => return Err(io::Error::other("未知桌宠设置。")),
         }
+        next.normalize();
         let change_startup = !self.test && key == "startAtLogin";
         if change_startup {
             super::platform::set_startup(enabled)?;

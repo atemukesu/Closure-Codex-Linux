@@ -22,6 +22,67 @@ fn host(instance: &str, id: &str, at: u64, turns: u64) -> Host {
 }
 
 #[test]
+fn opencode_is_a_linux_only_fifth_host() {
+    assert_eq!(linked::HOSTS.len(), 5);
+    assert_eq!(linked::HOSTS[linked::OPENCODE], "opencode");
+    let settings = Settings {
+        opencode_linked: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        linked::enabled(settings, linked::OPENCODE),
+        cfg!(target_os = "linux")
+    );
+    assert_eq!(settings.linked(), cfg!(target_os = "linux"));
+    #[cfg(target_os = "linux")]
+    {
+        let hub = Hub::default();
+        hub.set(linked::OPENCODE, host("opencode-1", "chat", now() - 10, 1));
+        assert_eq!(hub.status(settings)["opencode"]["status"], "connected");
+        let state = hub.snapshot(settings);
+        assert_eq!(state["closureCompanion"]["accounts"][0]["host"], "opencode");
+        assert_eq!(state["closureCompanion"]["accounts"][0]["name"], "OpenCode");
+        assert_eq!(state["closureCompanion"]["quota"], json!([]));
+    }
+}
+
+#[test]
+fn runtime_accepts_opencode_link_setting() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = settings::Runtime::load(directory.path(), true).unwrap();
+    assert!(runtime.set("opencodeLinked", true).is_ok());
+    assert!(runtime.get().opencode_linked);
+    assert!(runtime.set("opencodeLinked", false).is_ok());
+    assert!(!runtime.get().opencode_linked);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn runtime_switches_between_codex_and_opencode() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = settings::Runtime::load(directory.path(), true).unwrap();
+    assert!(runtime.set("codexLinked", true).is_ok());
+    assert!(runtime.get().codex_linked);
+    assert!(runtime.set("opencodeLinked", true).is_ok());
+    let settings = runtime.get();
+    assert!(settings.opencode_linked);
+    assert!(!settings.codex_linked);
+    assert_eq!(linked::enabled(settings, 0), false);
+    assert_eq!(linked::enabled(settings, linked::OPENCODE), true);
+    assert!(runtime.set("codexLinked", true).is_ok());
+    let settings = runtime.get();
+    assert!(settings.codex_linked);
+    assert!(!settings.opencode_linked);
+    assert_eq!(linked::enabled(settings, 0), true);
+    assert_eq!(linked::enabled(settings, linked::OPENCODE), false);
+    assert!(runtime.set("codexLinked", false).is_ok());
+    let settings = runtime.get();
+    assert!(!settings.codex_linked);
+    assert!(!settings.opencode_linked);
+    assert!(!settings.linked());
+}
+
+#[test]
 fn newest_conversation_wins_without_replaying_other_events() {
     let settings = Settings {
         codex_linked: true,

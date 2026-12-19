@@ -5,7 +5,7 @@ const voiceEpoch = Math.floor(performance.timeOrigin) * 1024
 const untouchedAtLoad = !navigator.userActivation.hasBeenActive
 
 function applyRuntimeSetting(result) {
-  const linked = String(Boolean(result.codexLinked || result.dshLinked || result.workbuddyLinked || result.antigravityLinked))
+  const linked = String(Boolean(result.codexLinked || result.dshLinked || result.workbuddyLinked || result.antigravityLinked || result.opencodeLinked))
   if (result.ok && !parameters.has('smoke') && parameters.get('codexLinked') !== linked) {
     const url = new URL(location.href)
     url.searchParams.set('codexLinked', linked)
