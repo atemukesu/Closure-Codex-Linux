@@ -69,8 +69,12 @@ export function createBubble(deps) {
   const progress = createLayer(deps, true, arrange)
   const layers = [progress, voice]
   let previous = []
-  let previousPetHeight = 0
-  let previousStackHeight = 0
+  let snapUntil = 0
+
+  function follow(duration) {
+    const layer = voice.isShown() ? voice : progress
+    layer.follow(duration)
+  }
 
   let noteKey
   let noteTimer
@@ -149,30 +153,29 @@ export function createBubble(deps) {
     const delay = visible.length < previous.length ? 120 : 0
     const gap = 10
     const height = visible.reduce((sum, layer) => sum + layer.height(), 0) + gap * (visible.length - 1)
-    // Status padding can lift an existing bubble without changing the layer count.
-    const reflow = visible.length !== previous.length || height !== previousStackHeight ||
-      bounds.height > previousPetHeight
-    const retained = reflow ? previous : []
-    previousPetHeight = bounds.height
-    previousStackHeight = height
+    const tracking = deps.isDragging?.() || performance.now() < snapUntil
+    // Aim at the final Y during a lift, even on the first frame of the host transition.
+    const petTop = tracking ? bounds.top : Math.min(bounds.top, Math.round(deps.pet.pos.y))
+    const retained = previous
+    const stackChanged = visible.length !== previous.length
     const place = (layer, top, below, scale = 1) =>
-      layer.place(center, top, below, scale, retained.includes(layer) ? delay : null)
+      layer.place(center, top, below, scale, !tracking && retained.includes(layer), stackChanged, delay)
     previous = visible
-    const above = bounds.top - 10
-    const below = window.innerHeight - bounds.top - bounds.height - 10
+    const above = petTop - 10
+    const below = window.innerHeight - petTop - bounds.height - 10
     const center = bounds.left + bounds.width / 2
     // When neither side fits the stack, keep the pet between the two bubbles.
     if (visible.length === 2 && height > Math.max(above, below) &&
         progress.height() <= above && voice.height() <= below) {
-      place(progress, bounds.top - progress.height() - 2, false)
-      place(voice, bounds.top + bounds.height + 2, true)
+      place(progress, petTop - progress.height() - 2, false)
+      place(voice, petTop + bounds.height + 2, true)
       return
     }
     const under = height > above && below > above
     // Compact the pair on short displays before clamping to the viewport.
     const minScale = visible.length === 2 ? 0.5 : 0.55
     const scale = Math.min(1, Math.max(minScale, (under ? below : above) / height), (window.innerHeight - 16) / height)
-    let top = under ? bounds.top + bounds.height + 2 : bounds.top - height * scale - 2
+    let top = under ? petTop + bounds.height + 2 : petTop - height * scale - 2
     top = Math.max(8, Math.min(top, window.innerHeight - height * scale - 8))
     for (const layer of visible) {
       place(layer, top, under, scale)
@@ -188,7 +191,11 @@ export function createBubble(deps) {
     },
     isShown: () => layers.some(layer => layer.isShown()),
     refresh: () => layers.forEach(layer => { if (layer.isShown()) layer.refresh() }),
-    follow: duration => (voice.isShown() ? voice : progress).follow(duration),
+    follow,
+    followDrag(duration = 0) {
+      snapUntil = performance.now() + duration
+      follow(duration)
+    },
     hide() {
       bar.hidden = true
       deps.refreshStatus()
@@ -461,9 +468,13 @@ function createLayer(deps, isProgress, arrange) {
   }
 
   let movement
-  function placeBubble(centerX, top, below, scale, moveDelay) {
-    // Pointer tracking must remain frame-synchronous.
-    const before = moveDelay !== null && bubbleEl.getBoundingClientRect()
+  let targetTop
+  function placeBubble(centerX, top, below, scale, retained, stackChanged, moveDelay) {
+    const nextTop = Math.round(top / scale) * scale
+    const moved = nextTop < targetTop || (stackChanged && nextTop !== targetTop)
+    targetTop = nextTop
+    if (!retained) movement?.cancel()
+    const before = retained && moved && bubbleEl.getBoundingClientRect()
     bubbleEl.style.zoom = String(scale)
     centerX /= scale
     top = Math.round(top / scale)
@@ -488,10 +499,13 @@ function createLayer(deps, isProgress, arrange) {
       const dy = (before.top - after.top) / scale
       const ratio = before.width / after.width
       if (dx || dy || ratio !== 1) {
-        movement = bubbleEl.animate([
-          { translate: dx + 'px ' + dy + 'px', scale: String(ratio), transformOrigin: '0 0' },
-          { translate: '0px 0px', scale: '1', transformOrigin: '0 0' },
-        ], {
+        // Leave the speech pop's transform origin alone during a vertical lift.
+        const frames = [{ translate: dx + 'px ' + dy + 'px' }, { translate: '0px 0px' }]
+        if (ratio !== 1) {
+          Object.assign(frames[0], { scale: String(ratio), transformOrigin: '0 0' })
+          Object.assign(frames[1], { scale: '1', transformOrigin: '0 0' })
+        }
+        movement = bubbleEl.animate(frames, {
           duration: dy > 0 ? 320 : 260, delay: moveDelay, fill: 'backwards',
           easing: dy > 0 ? 'cubic-bezier(.34,1.56,.64,1)' : 'cubic-bezier(.22,.8,.3,1)',
         })

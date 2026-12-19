@@ -554,6 +554,7 @@ import { createState } from './io/state.js'
   bubbleApi = createBubble({
     standalone, status, statusText, refreshStatus,
     getPetBounds: () => host.getBoundingClientRect(),
+    isDragging: () => dragApi?.isDragging(),
     getState: function () { return stateApi ? stateApi.getState() : null }, pet: pet, size: size, settings: settings, audio,
   })
   stickerApi = createSticker({
@@ -577,7 +578,7 @@ import { createState } from './io/state.js'
   })
   dragApi = createDrag({
     hitTest: hitTest, pet: pet, host: host, clampPos: clampPos, applyPosition: applyPosition,
-    settle: settle, followBubble: bubbleApi.follow, playSegment: playSegment,
+    settle: settle, followBubble: bubbleApi.followDrag, playSegment: playSegment,
     showBubble: bubbleApi.showInteraction, showValleySticker: showValleySticker,
     showQuota: bubbleApi.showQuota,
     openPanel: openPanel, closePanel: closePanel, panelIsOpen: panelIsOpen, insidePanel: insidePanel,

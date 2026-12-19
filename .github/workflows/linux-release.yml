@@ -11,6 +11,8 @@ jobs:
   package:
     if: contains(github.event.head_commit.message, '[please ci-release]')
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -22,6 +24,7 @@ jobs:
           rustup default stable
 
       - name: Build Linux release
+        id: build
         working-directory: tauri
         run: |
           cargo build --locked --release
@@ -29,6 +32,7 @@ jobs:
           if grep -q 'not found' "$RUNNER_TEMP/linked-libraries"; then exit 1; fi
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install nFPM
         working-directory: ${{ runner.temp }}
@@ -64,3 +68,53 @@ jobs:
           path: tauri/dist/*.pkg.tar.zst
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: linux-release
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: closure-companion-${{ env.VERSION }}-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish Linux packages with commit history
+        shell: bash
+        run: |
+          tag="linux-v${VERSION}-${GITHUB_SHA:0:12}"
+          releases="$RUNNER_TEMP/releases.txt"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -rs 'add // [] | map(select(.draft == false)) | sort_by(.published_at) | reverse | .[].tag_name' > "$releases"
+
+          if grep -Fxq -- "$tag" "$releases"; then
+            echo "Release $tag already published"
+            exit 0
+          fi
+
+          # Ignore unpublished tags and releases from unrelated branches.
+          range="$GITHUB_SHA"
+          while IFS= read -r previous; do
+            if git merge-base --is-ancestor "refs/tags/$previous" "$GITHUB_SHA"; then
+              range="refs/tags/$previous..$GITHUB_SHA"
+              break
+            fi
+          done < "$releases"
+
+          notes="$RUNNER_TEMP/release-notes.md"
+          echo '## 更新内容' > "$notes"
+          git log --format='- %h %s%n%w(0,2,2)%b' "$range" >> "$notes"
+          gh release create "$tag" dist/*.deb dist/*.rpm dist/*.pkg.tar.zst \
+            --target "$GITHUB_SHA" --title "Closure Companion $VERSION · Linux (${GITHUB_SHA:0:12})" \
+            --notes-file "$notes"
