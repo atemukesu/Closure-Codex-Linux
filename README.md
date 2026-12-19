@@ -6,7 +6,7 @@
 
 ## Linux 快速上手
 
-向 `linux` 分支推送时，只有最新提交的消息包含 `[please ci-release]` 才会执行 [Linux 打包工作流](.github/workflows/linux-release.yml)。构建成功后，在 GitHub Actions 对应运行的 Artifacts 中下载 Debian 系的 `.deb`、Fedora 系的 `.rpm` 或 Arch 系的 `.pkg.tar.zst`（均为 x86_64）。解压下载的 ZIP 并安装其中的软件包后，可从应用菜单或通过 `closure-companion` 启动。
+向 `linux-support` 分支推送时，只有最新提交的消息包含 `[please ci-release]` 才会执行 [Linux 打包工作流](.github/workflows/linux-release.yml)。构建成功后，在 GitHub Actions 对应运行的 Artifacts 中下载 Debian 系的 `.deb`、Fedora 系的 `.rpm` 或 Arch 系的 `.pkg.tar.zst`（均为 x86_64）。解压下载的 ZIP 并安装其中的软件包后，可从应用菜单或通过 `closure-companion` 启动。
 
 ### 从源码构建
 

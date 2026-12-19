@@ -2,7 +2,7 @@ name: Linux packages
 
 on:
   push:
-    branches: [linux]
+    branches: [linux-support]
 
 permissions:
   contents: read
