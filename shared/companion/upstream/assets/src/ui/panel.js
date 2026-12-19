@@ -80,6 +80,12 @@ export function createPanel(deps) {
       for (const button of linkButtons.values()) button.disabled = disabled
       for (const { button } of agentRows.values()) if (button) button.disabled = disabled
     }
+    function syncAgentRows() {
+      if (!linux) return
+      for (const [agent, { row }] of agentRows) {
+        row.style.display = agent === linkValue ? 'flex' : 'none'
+      }
+    }
     function syncLinkButtons(value) {
       linkValue = value
       for (const [option, button] of linkButtons) {
@@ -88,6 +94,7 @@ export function createPanel(deps) {
         button.style.color = selected ? '#fff' : '#cfd6e6'
         button.setAttribute('aria-pressed', String(selected))
       }
+      syncAgentRows()
     }
     function syncRuntime(value, announce = true) {
       for (const [key, input] of Object.entries(runtimeControls)) input.checked = value[key] === true
@@ -198,8 +205,9 @@ export function createPanel(deps) {
           button.setAttribute('aria-label', '启动 ' + name)
           statusRow.appendChild(button)
         }
-        agentRows.set(agent, { name, status, button })
+        agentRows.set(agent, { name, status, button, row: statusRow })
       }
+      syncAgentRows()
       panel.appendChild(runtimeStatus)
     }
 

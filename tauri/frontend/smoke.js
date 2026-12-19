@@ -99,13 +99,29 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
       }
       check(selected(updated), 'Linkage switch did not select ' + label)
       check(button.getAttribute('aria-pressed') === 'true', 'Linkage switch did not mark ' + label)
+      const activeAgent = label === 'OpenCode' ? 'opencode' : label === 'Codex' ? 'codex' : null
+      for (const [agent, name] of agents) {
+        const shown = getComputedStyle(panel.querySelector(`[data-agent-status="${agent}"]`).parentElement).display !== 'none'
+        check(shown === (agent === activeAgent), 'Only the selected linkage status should be shown for ' + name)
+      }
     }
   }
   const done = [...panel.querySelectorAll('button')].find(button => button.textContent === '完成')
   check(done, 'The settings Done button is unavailable')
+  const statusHidden = agent => {
+    const status = panel.querySelector(`[data-agent-status="${agent}"]`)
+    return !status || getComputedStyle(status.parentElement).display === 'none'
+  }
   for (const [agent, name] of agents) {
+    if (linux) {
+      const option = panel.querySelector(`button[aria-label="联动：${name}"]`)
+      for (let attempt = 0; option.disabled && attempt < 40; attempt++) await sleep(25)
+      option.click()
+      for (let attempt = 0; statusHidden(agent) && attempt < 40; attempt++) await sleep(25)
+    }
     const status = panel.querySelector(`[data-agent-status="${agent}"]`)
     const launch = status?.nextElementSibling
+    check(getComputedStyle(status.parentElement).display !== 'none', 'Selected linkage status is hidden for ' + name)
     check(status?.textContent === name + '：等待连接' && launch?.getAttribute('aria-label') === '启动 ' + name,
       'Missing adjacent launch button for ' + name)
     check(getComputedStyle(launch).backgroundColor === getComputedStyle(done).backgroundColor
@@ -123,6 +139,10 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     }
     check(updated[key], 'Launch did not enable linkage for ' + name)
     check((await invoke('set_runtime_setting', { key, enabled: saved[key] })).ok, 'Could not restore ' + name)
+  }
+  if (linux) {
+    check((await invoke('set_runtime_setting', { key: 'opencodeLinked', enabled: saved.opencodeLinked })).ok, 'Could not restore OpenCode linkage')
+    check((await invoke('set_runtime_setting', { key: 'codexLinked', enabled: saved.codexLinked })).ok, 'Could not restore Codex linkage')
   }
   check([panel, ...panel.querySelectorAll('button')].every(node => getComputedStyle(node).fontFamily.includes('FusionPixel12')),
     'Settings panel text is missing Fusion Pixel')
