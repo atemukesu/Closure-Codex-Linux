@@ -69,15 +69,17 @@ export function createBubble(deps) {
   const progress = createLayer(deps, true, arrange)
   const layers = [progress, voice]
   let previous = []
+  let previousPetHeight = 0
+  let previousStackHeight = 0
 
   let noteKey
   let noteTimer
   let endTimer
   const bar = deps.status
-  const actionNames = {
-    commandExecution: '执行命令', fileChange: '修改文件', webSearch: '搜索网页',
-    mcpToolCall: '调用工具', imageView: '查看图片', imageGeneration: '生成图片',
-    contextCompaction: '整理上下文',
+  const actions = {
+    commandExecution: ['执行', '命令'], fileChange: ['修改', '文件'], fileRead: ['查看', '文件'],
+    webSearch: ['搜索', '网页'], mcpToolCall: ['调用', '工具'], imageView: ['查看', '图片'],
+    imageGeneration: ['生成', '图片'], contextCompaction: ['整理', '上下文'],
   }
 
   function syncTask(work, end, focusChanged) {
@@ -107,15 +109,15 @@ export function createBubble(deps) {
       const seconds = Math.max(0, Math.floor((Date.now() - info.startedAt) / 1000))
       const elapsed = info.startedAt ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' ' : ''
       const lines = [elapsed + phase]
-      if (detail?.label) {
-        const label = detail.label.replace(/\s+/g, ' ')
-        const file = /^(修改|查看) (.+)$/.exec(label)
-        const verb = file ? file[1] : '运行'
-        const target = file ? file[2] : label
-        const action = detail.failed ? verb + '失败' : detail.running ? '正在' + verb : verb + '了'
-        lines.push(action + ' ' + target)
-      } else if (actionNames[info.action] && info.count > 0) {
-        lines.push(actionNames[info.action] + ' #' + info.count)
+      const action = actions[detail?.kind ?? info.action]
+      if (action) {
+        const [verb, noun] = action
+        const label = detail?.label?.replace(/\s+/g, ' ').trim()
+        const target = label || (info.count > 0 ? '#' + info.count : '')
+        const object = noun === '文件' && label ? '' : noun
+        const description = detail?.failed ? object + verb + '失败'
+          : detail?.running ? '正在' + verb + object : verb + '了' + object
+        lines.push(target ? description + ' ' + target : description)
       }
       deps.statusText.textContent = lines.join('\n')
       bar.style.backgroundColor = info.waiting ? '#fff0be' : detail?.failed ? '#ffdedc' : '#daf2ff'
@@ -136,18 +138,26 @@ export function createBubble(deps) {
   function arrange() {
     if (!deps.pet.pos) return
     const visible = layers.filter(layer => layer.isShown())
-    // Let the departing bubble shrink before its neighbour moves into the gap.
-    const delay = visible.length < previous.length ? 120 : 0
-    const retained = visible.length !== previous.length ? previous : []
-    const place = (layer, top, below, scale = 1) =>
-      layer.place(center, top, below, scale, retained.includes(layer) ? delay : null)
-    previous = visible
-    if (!visible.length) return
+    if (!visible.length) {
+      previous = visible
+      return
+    }
     const bounds = deps.getPetBounds?.() ?? {
       left: deps.pet.pos.x, top: deps.pet.pos.y, width: deps.size().w, height: deps.size().h,
     }
+    // Let the departing bubble shrink before its neighbour moves into the gap.
+    const delay = visible.length < previous.length ? 120 : 0
     const gap = 10
     const height = visible.reduce((sum, layer) => sum + layer.height(), 0) + gap * (visible.length - 1)
+    // Status padding can lift an existing bubble without changing the layer count.
+    const reflow = visible.length !== previous.length || height !== previousStackHeight ||
+      bounds.height > previousPetHeight
+    const retained = reflow ? previous : []
+    previousPetHeight = bounds.height
+    previousStackHeight = height
+    const place = (layer, top, below, scale = 1) =>
+      layer.place(center, top, below, scale, retained.includes(layer) ? delay : null)
+    previous = visible
     const above = bounds.top - 10
     const below = window.innerHeight - bounds.top - bounds.height - 10
     const center = bounds.left + bounds.width / 2
@@ -452,7 +462,7 @@ function createLayer(deps, isProgress, arrange) {
 
   let movement
   function placeBubble(centerX, top, below, scale, moveDelay) {
-    // Only animate stack changes. Pointer tracking must remain frame-synchronous.
+    // Pointer tracking must remain frame-synchronous.
     const before = moveDelay !== null && bubbleEl.getBoundingClientRect()
     bubbleEl.style.zoom = String(scale)
     centerX /= scale
@@ -481,7 +491,10 @@ function createLayer(deps, isProgress, arrange) {
         movement = bubbleEl.animate([
           { translate: dx + 'px ' + dy + 'px', scale: String(ratio), transformOrigin: '0 0' },
           { translate: '0px 0px', scale: '1', transformOrigin: '0 0' },
-        ], { duration: 260, delay: moveDelay, fill: 'backwards', easing: 'cubic-bezier(.22,.8,.3,1)' })
+        ], {
+          duration: dy > 0 ? 320 : 260, delay: moveDelay, fill: 'backwards',
+          easing: dy > 0 ? 'cubic-bezier(.34,1.56,.64,1)' : 'cubic-bezier(.22,.8,.3,1)',
+        })
       }
     }
   }
@@ -514,10 +527,10 @@ function createLayer(deps, isProgress, arrange) {
 
   // 气泡显隐动画：像从桌宠头顶"冒"出来（底部为轴心），带一点回弹
   var bubbleShown = false
-  function popBubbleIn() {
+  function popBubbleIn(wasVisible) {
     if (!bubbleEl) return
     bubbleEl.style.opacity = '1'
-    try { bubbleEl.getAnimations().forEach(function (a) { a.cancel() }) } catch (err) {}
+    try { bubbleEl.getAnimations().forEach(a => { if (!wasVisible || a !== movement) a.cancel() }) } catch (err) {}
     try {
       bubbleEl.animate([
         { opacity: 0, transform: 'scale(.62,.7) translateY(10px)' },
@@ -590,7 +603,7 @@ function createLayer(deps, isProgress, arrange) {
     }
     if (!refreshBubble()) return
     // 新内容才重新"弹"一次；只是刷新数字时不打断动画
-    if (!wasVisible || eventText || clickedLine || mode === 'quota') popBubbleIn()
+    if (!wasVisible || eventText || clickedLine || mode === 'quota') popBubbleIn(wasVisible)
     else bubbleEl.style.opacity = '1'
     // ⚠️ 事件气泡到"文字过期"就收起，**不能**拖到 5.2s：
     //    否则过期后内容会回落成余额/花费，看起来像"思考中突然弹余额"。

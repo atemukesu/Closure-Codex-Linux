@@ -43,6 +43,12 @@ fn details(db: &Connection, thread: &str, turn: &str) -> rusqlite::Result<Value>
             CASE item_type
               WHEN 'fileChange' THEN json_extract(item_json,'$.changes[0].path')
               WHEN 'commandExecution' THEN substr(json_extract(item_json,'$.command'),1,4096)
+              WHEN 'webSearch' THEN coalesce(json_extract(item_json,'$.query'),
+                json_extract(item_json,'$.action.query'),json_extract(item_json,'$.action.queries[0]'))
+              WHEN 'mcpToolCall' THEN json_extract(item_json,'$.tool')
+              WHEN 'imageView' THEN json_extract(item_json,'$.path')
+              WHEN 'imageGeneration' THEN coalesce(json_extract(item_json,'$.savedPath'),
+                json_extract(item_json,'$.path'))
             END,
             json_array_length(item_json,'$.changes'),
             json_extract(item_json,'$.commandActions[0].type'),
@@ -51,40 +57,41 @@ fn details(db: &Connection, thread: &str, turn: &str) -> rusqlite::Result<Value>
          FROM latest WHERE json_valid(item_json)";
     let detail = db
         .query_row(sql, [thread, turn], action_detail)
-        .optional()?
-        .flatten();
+        .optional()?;
     Ok(json!({"note":note,"detail":detail}))
 }
 
-fn action_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Value>> {
-    let kind: String = row.get(0)?;
-    let Some(raw) = row.get::<_, Option<String>>(1)? else {
-        return Ok(None);
-    };
+fn action_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let mut kind: String = row.get(0)?;
+    let raw: Option<String> = row.get(1)?;
     let status: Option<String> = row.get(5)?;
-    let label = if kind == "fileChange" {
-        let count = row.get::<_, Option<u64>>(2)?.unwrap_or(1);
-        filename(&raw).map(|name| {
-            if count > 1 {
-                format!("修改 {name} 等 {count} 个文件")
-            } else {
-                format!("修改 {name}")
-            }
-        })
-    } else if row.get::<_, Option<String>>(3)?.as_deref() == Some("read") {
-        row.get::<_, Option<String>>(4)?
-            .as_deref()
-            .and_then(filename)
-            .map(|name| format!("查看 {name}"))
-    } else {
-        command_label(&raw)
+    let label = match kind.as_str() {
+        "fileChange" => {
+            let count = row.get::<_, Option<u64>>(2)?.unwrap_or(1);
+            raw.as_deref().and_then(filename).map(|name| {
+                if count > 1 {
+                    format!("{name} 等 {count} 个文件")
+                } else {
+                    name
+                }
+            })
+        }
+        "commandExecution" if row.get::<_, Option<String>>(3)?.as_deref() == Some("read") => {
+            kind = "fileRead".into();
+            row.get::<_, Option<String>>(4)?
+                .as_deref()
+                .and_then(filename)
+        }
+        "commandExecution" => raw.as_deref().and_then(command_label),
+        "webSearch" | "mcpToolCall" => raw.as_deref().and_then(summary),
+        "imageView" | "imageGeneration" => raw.as_deref().and_then(filename),
+        _ => None,
     };
-    Ok(label.map(|label| {
-        json!({
-            "label":label,
-            "running":status.as_deref()==Some("inProgress"),
-            "failed":status.as_deref()==Some("failed")
-        })
+    Ok(json!({
+        "kind":kind,
+        "label":label,
+        "running":status.as_deref()==Some("inProgress"),
+        "failed":status.as_deref()==Some("failed")
     }))
 }
 
@@ -125,135 +132,64 @@ fn filename(path: &str) -> Option<String> {
     (!name.is_empty() && !name.chars().any(char::is_control)).then(|| shorten(name, 40))
 }
 
-// Recognize common test runners, but only pass through simple target names.
-// In particular, do not echo environment assignments, flags or their values.
+// Only expose the executable name and one simple argument. Never scan later
+// lines for a command: they can be script bodies or heredoc data.
 fn command_label(raw: &str) -> Option<String> {
-    let outer = shlex::split(raw)?;
-    let shell = outer.first()?.rsplit('/').next()?;
-    let script = if matches!(shell, "sh" | "bash" | "zsh" | "dash")
-        && matches!(outer.get(1)?.as_str(), "-lc" | "-c")
+    let mut outer = shlex::Shlex::new(raw);
+    let shell = outer.next()?;
+    let script = if matches!(shell.rsplit('/').next()?, "sh" | "bash" | "zsh" | "dash")
+        && matches!(outer.next().as_deref(), Some("-lc" | "-c"))
     {
-        outer.get(2)?.as_str()
+        outer.next()?
     } else {
-        raw
+        raw.to_owned()
     };
-    let mut fallback = None;
-    for line in script.lines() {
-        let Some(args) = shlex::split(line) else {
+    let line = script.lines().find(|s| !s.trim().is_empty())?;
+    let args = shlex::split(line)?;
+    for part in args.split(|s| matches!(s.as_str(), "&&" | "||" | ";" | "|")) {
+        let mut words = part
+            .iter()
+            .map(String::as_str)
+            .skip_while(|s| s.contains('=') || *s == "env");
+        let Some(mut bin) = words.next().and_then(|s| s.rsplit('/').next()) else {
             continue;
         };
-        for part in args.split(|arg| matches!(arg.as_str(), "&&" | "||" | ";" | "|")) {
-            let mut args = part
-                .iter()
-                .map(String::as_str)
-                .skip_while(|w| w.contains('=') || *w == "env");
-            let Some(bin) = args.next().and_then(|s| s.rsplit('/').next()) else {
-                continue;
-            };
-            let (bin, mut args) = if bin == "timeout" {
-                args.next()?;
-                (args.next()?.rsplit('/').next()?, args.peekable())
-            } else {
-                (bin, args.peekable())
-            };
-            let runner = match (bin, args.peek().copied()) {
-                ("cargo", Some("test")) => {
-                    args.next();
-                    "cargo test"
-                }
-                ("cargo", Some("build" | "check" | "clippy" | "fmt")) => {
-                    fallback = Some(format!("cargo {}", args.next()?));
-                    continue;
-                }
-                ("node", Some("--test")) => {
-                    args.next();
-                    "node --test"
-                }
-                ("python" | "python3", Some("-m")) => {
-                    args.next();
-                    match args.next() {
-                        Some("pytest") => "pytest",
-                        Some("unittest") => "unittest",
-                        _ => continue,
-                    }
-                }
-                ("npm" | "yarn" | "pnpm" | "bun", Some("run")) => {
-                    args.next();
-                    let script = args.next()?;
-                    if script == "test"
-                        || script.starts_with("test:")
-                            && script
-                                .chars()
-                                .all(|ch| ch.is_ascii_alphanumeric() || ":_-".contains(ch))
-                    {
-                        return Some(test_label(
-                            &format!("{bin} run {}", shorten(script, 24)),
-                            args,
-                        ));
-                    }
-                    continue;
-                }
-                ("npm" | "yarn" | "pnpm" | "bun" | "go", Some("test")) => {
-                    args.next();
-                    return Some(test_label(&format!("{bin} test"), args));
-                }
-                ("pytest" | "vitest" | "jest", _) => bin,
-                ("git", Some("diff" | "status" | "commit" | "log")) => {
-                    fallback = Some(format!("git {}", args.next()?));
-                    continue;
-                }
-                ("closure-companion-tauri", Some("--smoke")) => {
-                    return Some(
-                        if args.any(|a| a == "--canvas") {
-                            "Canvas 冒烟测试"
-                        } else {
-                            "WebGL 冒烟测试"
-                        }
-                        .into(),
-                    )
-                }
-                _ => continue,
-            };
-            return Some(test_label(runner, args));
-        }
-    }
-    fallback
-}
-
-fn test_label<'a>(runner: &str, args: impl Iterator<Item = &'a str>) -> String {
-    for arg in args {
-        if matches!(
-            arg,
-            "--locked"
-                | "--offline"
-                | "--release"
-                | "--workspace"
-                | "--lib"
-                | "--quiet"
-                | "-q"
-                | "-k"
-                | "--test"
-                | "--bin"
-                | "-p"
-                | "--package"
-                | "--run"
-                | "--"
-                | "--ignored"
-        ) {
+        if bin == "cd" && part.len() < args.len() {
             continue;
         }
-        if !arg.starts_with('-')
-            && arg
-                .chars()
-                .all(|c| c.is_alphanumeric() || "_:./-".contains(c))
+        if bin == "timeout"
+            && words
+                .clone()
+                .next()?
+                .starts_with(|c: char| c.is_ascii_digit())
         {
-            if let Some(name) = filename(arg) {
-                return format!("{runner} {name}");
+            words.next();
+            bin = words.next()?.rsplit('/').next()?;
+        }
+        let bin = command_word(bin)?;
+        if !matches!(bin.as_str(), "echo" | "printf" | "export" | "read" | "eval") {
+            if let Some(arg) = words.next().and_then(command_word) {
+                return Some(format!("{bin} {arg}"));
             }
         }
-        break;
+        return Some(bin);
     }
-    runner.into()
+    None
+}
+
+fn command_word(word: &str) -> Option<String> {
+    if word.contains("://") || word.contains('=') || word.contains('$') {
+        return None;
+    }
+    let name = word.rsplit(['/', '\\']).next()?;
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "_.:-+".contains(c))
+    {
+        return None;
+    }
+    summary(name).map(|s| shorten(&s, 32))
 }
 
 #[cfg(test)]
@@ -261,18 +197,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codex_test_names_omit_shell_arguments() {
+    fn codex_command_labels_only_show_the_first_safe_argument() {
         for (command, expected) in [
-            ("/usr/bin/bash -lc 'cd tauri && KEY=secret cargo test --locked --offline codex -- --ignored'", "cargo test codex"),
-            ("python3 -m pytest -q tests/test_widget.py::test_drag", "pytest test_widget.py::test_drag"),
-            ("npm run test:unit -- --token secret", "npm run test:unit"),
-            ("node --test /private/spec/codex.test.cjs", "node --test codex.test.cjs"),
-            ("timeout 32s target/debug/closure-companion-tauri --smoke --canvas", "Canvas 冒烟测试"),
-            ("cargo test --config secret", "cargo test"),
-        ]{
-            assert_eq!(command_label(command).as_deref(),Some(expected));
+            (
+                "/usr/bin/bash -lc 'cd tauri && KEY=secret cargo test --locked codex'",
+                "cargo test",
+            ),
+            ("python3 -m pytest -q tests/test_widget.py", "python3 -m"),
+            ("npm run test:unit -- --token secret", "npm run"),
+            ("node --test /private/spec/codex.test.cjs", "node --test"),
+            (
+                "timeout 32s target/debug/closure-companion-tauri --smoke --canvas",
+                "closure-companion-tauri --smoke",
+            ),
+            ("rg -n pattern .", "rg -n"),
+            ("pwd", "pwd"),
+            ("cat /private/app/main.js", "cat main.js"),
+            ("echo secret", "echo"),
+            ("curl https://private.example/path", "curl"),
+            ("tool --token=secret", "tool"),
+            ("tool ghp_secret", "tool"),
+            ("python - <<'PY'\nprint('private')\nPY", "python -"),
+        ] {
+            assert_eq!(command_label(command).as_deref(), Some(expected));
         }
-        assert_eq!(command_label("echo secret"), None);
         assert_eq!(summary("TOKEN=secret"), None);
     }
 
@@ -297,14 +245,47 @@ mod tests {
         let get = || progress(dir.path(), "a", "live");
         assert_eq!(
             get()?,
-            json!({"note":"正在检查拖动逻辑。","detail":{"label":"修改 drag.js 等 2 个文件","running":false,"failed":false}})
+            json!({"note":"正在检查拖动逻辑。","detail":{"kind":"fileChange","label":"drag.js 等 2 个文件","running":false,"failed":false}})
         );
         assert_eq!(progress(dir.path(), "a", "old")?, Value::Null);
         db.execute(r#"INSERT INTO thread_items VALUES ('a','live','commandExecution',9,'{"command":"TOKEN=secret cargo test codex","status":"inProgress","aggregatedOutput":"secret"}')"#,[])?;
         let data = get()?;
-        assert_eq!(data["detail"]["label"], "cargo test codex");
+        assert_eq!(data["detail"]["label"], "cargo test");
         assert_eq!(data["detail"]["running"], true);
         assert!(!data.to_string().contains("secret"));
+        for (kind, item, expected) in [
+            (
+                "webSearch",
+                json!({"action":{"query":"Rust 文档"}}),
+                json!("Rust 文档"),
+            ),
+            (
+                "mcpToolCall",
+                json!({"tool":"lookup","arguments":"secret"}),
+                json!("lookup"),
+            ),
+            (
+                "imageView",
+                json!({"path":"/private/demo.png"}),
+                json!("demo.png"),
+            ),
+            (
+                "imageGeneration",
+                json!({"savedPath":"/private/art.png","result":"secret"}),
+                json!("art.png"),
+            ),
+            ("contextCompaction", json!({}), Value::Null),
+            ("webSearch", json!({"query":"TOKEN=secret"}), Value::Null),
+        ] {
+            db.execute(
+                "INSERT INTO thread_items SELECT 'a','live',?1,max(rollout_ordinal)+1,?2 FROM thread_items",
+                [kind, &item.to_string()],
+            )?;
+            let detail = &get()?["detail"];
+            assert_eq!(detail["kind"], kind);
+            assert_eq!(detail["label"], expected);
+            assert!(!detail.to_string().contains("secret"));
+        }
         Ok(())
     }
 }

@@ -160,15 +160,15 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     const message = () => document.querySelector('#dsh-closure-pet-progress > div')?.textContent.replaceAll('\n', '')
     const codex = { startedAt: Date.now() - 61000, count: 3, action: 'fileChange' }
     pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex } })
-    check(/^1:\d\d 思考中\n修改文件 #3$/.test(text()), 'Missing live Codex activity')
-    const progress = { note: '我在检查拖动时的画面。', detail: { label: '修改 bubble.js' } }
+    check(/^1:\d\d 思考中\n修改了文件 #3$/.test(text()), 'Missing live Codex activity')
+    const progress = { note: '我在检查拖动时的画面。', detail: { kind: 'fileChange', label: 'bubble.js' } }
     const update = () => pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex: { ...codex, progress } } })
     update()
     check(message() === progress.note && text().endsWith('\n修改了 bubble.js'), 'Codex message mixed with status')
-    progress.detail.label = '查看 main.js'
+    progress.detail = { kind: 'fileRead', label: 'main.js' }
     update()
     check(text().endsWith('\n查看了 main.js'), 'Missing file read description')
-    progress.detail.label = '修改 very-long-filename-for-testing-status-bar-overflow.js'
+    progress.detail = { kind: 'fileChange', label: 'very-long-filename-for-testing-status-bar-overflow.js' }
     update()
     await sleep(360)
     const compact = bar.getBoundingClientRect()
@@ -232,10 +232,10 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     await sleep(320)
     checkStack()
     const wide = bar.getBoundingClientRect().width
-    progress.detail = { label: 'cargo test codex', running: true }
+    progress.detail = { kind: 'commandExecution', label: 'cargo test', running: true }
     update()
     checkStack()
-    check(text().endsWith('\n正在运行 cargo test codex'), 'Missing current test target')
+    check(text().endsWith('\n正在执行命令 cargo test'), 'Missing current test target')
     const widths = []
     for (let i = 0; i < 13; i++) {
       await sleep(30)
@@ -263,13 +263,13 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     await sleep(350)
     checkTerminal()
     pet.setSettings({ mirror })
-    progress.detail = { label: 'cargo test codex', failed: true }
+    progress.detail = { kind: 'commandExecution', label: 'cargo test', failed: true }
     update()
     check(upper.style.opacity === '0', 'Tool updates must not reopen the message')
-    check(text().endsWith('\n运行失败 cargo test codex'), 'Missing failed test label')
+    check(text().endsWith('\n命令执行失败 cargo test'), 'Missing failed test label')
     progress.detail.failed = false
     update()
-    check(text().endsWith('\n运行了 cargo test codex'), 'Missing command description')
+    check(text().endsWith('\n执行了命令 cargo test'), 'Missing command description')
     progress.note = '检查完成。'
     update()
     check(upper.style.opacity === '1' && message() === progress.note, 'New message did not restore the bubble')
@@ -281,7 +281,7 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     const focused = { ...state, closureCompanion: { ...state.closureCompanion, focusKey: 'chat' } }
     pet.applyState({ ...focused, work: { active: true, mode: 'thinking', codex } })
     pet.applyState({ ...focused, turnEnd: { seq: 1, kind: 'completed', host: 'codex' } })
-    check(text().includes('本轮已完成') && !text().includes('修改文件'), 'Missing Codex completion')
+    check(text().includes('本轮已完成') && !text().includes('修改了文件'), 'Missing Codex completion')
     check(pet.layers.overlay === 'Happy', 'Missing completion celebration')
     check(!badge.checkVisibility(), 'Work badge visible after completion')
     pet.applyState({ ...focused, turnEnd: { seq: 2, kind: 'interrupted', host: 'codex' } })
