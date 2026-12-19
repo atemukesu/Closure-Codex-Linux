@@ -283,7 +283,15 @@ impl Preview {
     pub fn sample_alpha(&self) -> Result<u8> {
         let pixel = self
             .conn
-            .get_image(ImageFormat::Z_PIXMAP, self.front, 0, 0, 1, 1, u32::MAX)?
+            .get_image(
+                ImageFormat::Z_PIXMAP,
+                self.front,
+                (self.size.0 / 2) as i16,
+                (self.size.1 / 2) as i16,
+                1,
+                1,
+                u32::MAX,
+            )?
             .reply()?;
         Ok(pixel.data[3])
     }

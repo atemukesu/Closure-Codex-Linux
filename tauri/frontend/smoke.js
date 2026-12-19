@@ -160,11 +160,20 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     const message = () => document.querySelector('#dsh-closure-pet-progress > div')?.textContent.replaceAll('\n', '')
     const codex = { startedAt: Date.now() - 61000, count: 3, action: 'fileChange' }
     pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex } })
-    check(text()?.includes('思考中') && text().includes('1分') && text().includes('#3  修改文件'), 'Missing live Codex activity')
+    check(/^1:\d\d 思考中\n修改文件 #3$/.test(text()), 'Missing live Codex activity')
     const progress = { note: '我在检查拖动时的画面。', detail: { label: '修改 bubble.js' } }
     const update = () => pet.applyState({ ...state, work: { active: true, mode: 'thinking', codex: { ...codex, progress } } })
     update()
-    check(message() === progress.note && text().includes('最近 · 修改 bubble.js'), 'Codex message mixed with status')
+    check(message() === progress.note && text().endsWith('\n修改了 bubble.js'), 'Codex message mixed with status')
+    progress.detail.label = '查看 main.js'
+    update()
+    check(text().endsWith('\n查看了 main.js'), 'Missing file read description')
+    progress.detail.label = '修改 very-long-filename-for-testing-status-bar-overflow.js'
+    update()
+    await sleep(360)
+    const compact = bar.getBoundingClientRect()
+    check(compact.width <= canvas.offsetWidth && bar.scrollWidth > bar.clientWidth && text().split('\n').length === 2,
+      'Long activity must stay within the pet width')
     pet.showBubble('博士，今天也辛苦啦！', 3000)
     await sleep(380)
     const upper = document.getElementById('dsh-closure-pet-progress')
@@ -172,20 +181,18 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     const badge = document.getElementById('dsh-closure-pet-working')
     check(badge?.checkVisibility() && badge.getBoundingClientRect().width > 0, 'Missing work badge')
     function checkTerminal() {
-      // DOM visibility alone misses occlusion by the native pet window.
-      const { pixels, w, h } = window.closureCompanion.previewBitmap()
-      const host = badge.parentElement.getBoundingClientRect()
-      const rect = badge.getBoundingClientRect()
-      for (const column of [3, 15, 23]) {
-        const x = Math.floor((rect.left - host.left + rect.width * column / 26) * w / host.width)
-        const y = Math.floor((rect.top - host.top + rect.height * 6 / 16) * h / host.height)
-        const i = 4 * (y * w + x)
-        if (column === 15) {
-          check(pixels[i] === 65 && pixels[i + 1] === 57 && pixels[i + 2] === 87, 'Missing terminal screen')
-        } else {
-          check(pixels[i] !== 240 || pixels[i + 1] !== 108 || pixels[i + 2] !== 134, 'Unexpected terminal wings')
-        }
-      }
+      const surface = window.closureCompanion.statusCanvas
+      const row = bar.parentElement.getBoundingClientRect()
+      const icon = badge.getBoundingClientRect()
+      const frame = bar.getBoundingClientRect()
+      check(icon.right < frame.left && Math.abs(icon.top + icon.height / 2 - frame.top - frame.height / 2) < 1,
+        'Terminal should sit next to the status box')
+      const pixel = (x, y) => surface.getContext('2d').getImageData(
+        Math.floor((x - row.left) * devicePixelRatio), Math.floor((y - row.top) * devicePixelRatio), 1, 1).data
+      const screen = pixel(icon.left + 18, icon.top + 12)
+      check(screen[0] === 65 && screen[1] === 57 && screen[2] === 87, 'Missing terminal screen')
+      check(pixel(frame.left + 1, frame.top + 1)[3] === 0 && pixel(frame.left + 10, frame.top + 1)[3] === 255,
+        'Status frame must have stepped corners and a solid outline')
     }
     checkTerminal()
     const savedOpacity = pet.settings.statusOpacity
@@ -203,10 +210,12 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     const checkStack = () => {
       check(upper.getBoundingClientRect().bottom < lower.getBoundingClientRect().top, 'Voice bubble must stay below Codex')
       check(lower.textContent === '博士，今天也辛苦啦！' && message() === progress.note, 'Speech and progress were mixed')
-      const rect = bar.getBoundingClientRect()
+      const rect = bar.parentElement.getBoundingClientRect()
       const petRect = canvas.getBoundingClientRect()
-      check(rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth &&
-        (rect.right <= petRect.left || rect.left >= petRect.right), 'Status overlaps the pet or leaves the screen')
+      check(rect.width > 0 && rect.left >= petRect.left && rect.right <= petRect.right &&
+        rect.top >= petRect.bottom && rect.bottom <= innerHeight &&
+        Math.abs(rect.left + rect.width / 2 - petRect.left - petRect.width / 2) < 1,
+        'Status must be centered below the pet and within the screen')
     }
     checkStack()
     const at = canvas.getBoundingClientRect()
@@ -216,16 +225,25 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     send(2, at.height / 2 + 12)
     await sleep(100)
     checkStack()
-    check(upper.getBoundingClientRect().top >= canvas.getBoundingClientRect().bottom &&
+    check(upper.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom &&
       lower.getBoundingClientRect().bottom <= innerHeight, 'Bubble stack clipped near top edge ' + JSON.stringify([at, canvas.getBoundingClientRect(), upper.getBoundingClientRect(),lower.getBoundingClientRect(),innerHeight]))
     send(2, at.top + at.height / 2)
     send(1, at.top + at.height / 2)
     await sleep(320)
     checkStack()
+    const wide = bar.getBoundingClientRect().width
     progress.detail = { label: 'cargo test codex', running: true }
     update()
     checkStack()
-    check(text().includes('进行中 · cargo test codex') && !text().includes('bubble.js'), 'Missing current test target')
+    check(text().endsWith('\n正在运行 cargo test codex'), 'Missing current test target')
+    const widths = []
+    for (let i = 0; i < 13; i++) {
+      await sleep(30)
+      widths.push(bar.getBoundingClientRect().width)
+    }
+    const narrow = widths.at(-1)
+    check(widths.some(width => width > narrow && width < wide) && Math.min(...widths) < narrow - 1,
+      'Status width should ease past the target and settle: ' + widths)
     pet.showBubble('博士，今天也辛苦啦！', 750)
     const stackedTop = upper.getBoundingClientRect().top
     await sleep(990)
@@ -248,7 +266,10 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     progress.detail = { label: 'cargo test codex', failed: true }
     update()
     check(upper.style.opacity === '0', 'Tool updates must not reopen the message')
-    check(text().includes('失败 · cargo test codex'), 'Missing failed test label')
+    check(text().endsWith('\n运行失败 cargo test codex'), 'Missing failed test label')
+    progress.detail.failed = false
+    update()
+    check(text().endsWith('\n运行了 cargo test codex'), 'Missing command description')
     progress.note = '检查完成。'
     update()
     check(upper.style.opacity === '1' && message() === progress.note, 'New message did not restore the bubble')
@@ -267,7 +288,14 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     check(text().includes('本轮已中断'), 'Missing interrupted status')
     pet.applyState({ ...focused, turnEnd: { seq: 3, kind: 'error', host: 'codex' } })
     check(text().includes('本轮出错'), 'Missing failed status')
+    await sleep(360)
+    const raised = canvas.getBoundingClientRect().top
     pet.applyState(state)
+    await sleep(100)
+    const falling = canvas.getBoundingClientRect().top
+    await sleep(280)
+    const rested = canvas.getBoundingClientRect().top
+    check(raised < falling && falling < rested, 'Pet should glide down after status closes: ' + [raised, falling, rested])
   }
 }
 

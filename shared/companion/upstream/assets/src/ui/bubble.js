@@ -5,6 +5,7 @@
 // 依赖注入：getState() 读 /state、pet、size()、settings。
 
 import { PET_FONT, loadPetFont } from '../core/font.js'
+import { bubblePath, FRAME_INK, FRAME_SHADOW, FRAME_SHADOW_ALPHA } from './bubble-frame.js'
 
 import { dialogue } from '../core/dialogue.js'
 import { BUBBLE_FONT_MIN, normalizeSettings, getStandaloneVoiceQueue, getVoiceQueues } from '../shared/protocol.js'
@@ -83,16 +84,19 @@ export function createBubble(deps) {
     const info = work?.active && work.codex
     if (info || end || focusChanged) {
       clearTimeout(endTimer)
-      bar.hidden = true
+      bar.hidden = !(info || end) || !deps.settings.bubble
     }
     if (!info) {
       noteKey = null
       if (progress.isShown()) progress.hide()
       if (end && deps.settings.bubble) {
-        bar.textContent = end === 'completed' ? '本轮已完成' : end === 'error' ? '本轮出错' : '本轮已中断'
-        bar.style.color = end === 'completed' ? '#aff5c7' : '#ff9da9'
+        deps.statusText.textContent = end === 'completed' ? '本轮已完成' : end === 'error' ? '本轮出错' : '本轮已中断'
+        bar.style.backgroundColor = end === 'completed' ? '#d6f8df' : '#ffdedc'
         bar.hidden = false
-        endTimer = setTimeout(() => { bar.hidden = true }, 8000)
+        endTimer = setTimeout(() => {
+          bar.hidden = true
+          deps.refreshStatus()
+        }, 8000)
       }
       return
     }
@@ -101,16 +105,20 @@ export function createBubble(deps) {
     if (deps.settings.bubble) {
       const phase = info.waiting ? '等你回复' : work.mode === 'outputting' ? '正在回复' : '思考中'
       const seconds = Math.max(0, Math.floor((Date.now() - info.startedAt) / 1000))
-      const elapsed = info.startedAt ? '  ' + Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒' : ''
-      const lines = ['Codex ' + phase + elapsed]
+      const elapsed = info.startedAt ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' ' : ''
+      const lines = [elapsed + phase]
       if (detail?.label) {
-        const prefix = detail.running ? '进行中' : detail.failed ? '失败' : '最近'
-        lines.push(prefix + ' · ' + detail.label)
+        const label = detail.label.replace(/\s+/g, ' ')
+        const file = /^(修改|查看) (.+)$/.exec(label)
+        const verb = file ? file[1] : '运行'
+        const target = file ? file[2] : label
+        const action = detail.failed ? verb + '失败' : detail.running ? '正在' + verb : verb + '了'
+        lines.push(action + ' ' + target)
       } else if (actionNames[info.action] && info.count > 0) {
-        lines.push('最近操作 #' + info.count + '  ' + actionNames[info.action])
+        lines.push(actionNames[info.action] + ' #' + info.count)
       }
-      bar.textContent = lines.join('\n')
-      bar.style.color = info.waiting ? '#ffe29c' : detail?.failed ? '#ff9da9' : '#aceaff'
+      deps.statusText.textContent = lines.join('\n')
+      bar.style.backgroundColor = info.waiting ? '#fff0be' : detail?.failed ? '#ffdedc' : '#daf2ff'
       bar.hidden = false
     }
 
@@ -152,7 +160,8 @@ export function createBubble(deps) {
     }
     const under = height > above && below > above
     // Compact the pair on short displays before clamping to the viewport.
-    const scale = Math.min(1, Math.max(0.55, (under ? below : above) / height), (window.innerHeight - 16) / height)
+    const minScale = visible.length === 2 ? 0.5 : 0.55
+    const scale = Math.min(1, Math.max(minScale, (under ? below : above) / height), (window.innerHeight - 16) / height)
     let top = under ? bounds.top + bounds.height + 2 : bounds.top - height * scale - 2
     top = Math.max(8, Math.min(top, window.innerHeight - height * scale - 8))
     for (const layer of visible) {
@@ -163,12 +172,16 @@ export function createBubble(deps) {
 
   return {
     ...voice,
-    syncTask,
+    syncTask(...args) {
+      syncTask(...args)
+      deps.refreshStatus()
+    },
     isShown: () => layers.some(layer => layer.isShown()),
     refresh: () => layers.forEach(layer => { if (layer.isShown()) layer.refresh() }),
     follow: duration => (voice.isShown() ? voice : progress).follow(duration),
     hide() {
       bar.hidden = true
+      deps.refreshStatus()
       layers.forEach(layer => layer.hide())
     },
     dispose() {
@@ -311,28 +324,6 @@ function createLayer(deps, isProgress, arrange) {
     return out
   }
 
-  // 像素气泡外框：四角切 4px 斜角；尾巴默认朝下（气泡在桌宠上方），
-  // 桌面边缘放不下时气泡翻到下方，尾巴改为朝上。
-  function bubblePath(w, h, tailX, tailUp) {
-    var c = BUBBLE_CORNER
-    var t = TAIL_H
-    var tw = TAIL_W
-    if (!tailUp) {
-      var bodyH = h - t
-      return [
-        'M', c, 0, 'H', w - c, 'V', c, 'H', w, 'V', bodyH - c, 'H', w - c, 'V', bodyH,
-        'H', tailX + tw, 'V', h, 'H', tailX, 'V', bodyH,
-        'H', c, 'V', bodyH - c, 'H', 0, 'V', c, 'Z',
-      ].join(' ')
-    }
-    var top = t
-    return [
-      'M', c, top, 'H', tailX, 'V', 0, 'H', tailX + tw, 'V', top,
-      'H', w - c, 'V', top + c, 'H', w, 'V', h - c, 'H', w - c, 'V', h,
-      'H', c, 'V', h - c, 'H', 0, 'V', top + c, 'H', c, 'Z',
-    ].join(' ')
-  }
-
   function renderBubble(lines, tailCenterX, tailUp) {
     ensureFont()
     ensureBubble()
@@ -401,9 +392,10 @@ function createLayer(deps, isProgress, arrange) {
     bubbleSvg.setAttribute('width', String(w + 6))
     bubbleSvg.setAttribute('height', String(h + 6))
     bubbleSvg.setAttribute('viewBox', `0 0 ${w + 6} ${h + 6}`)
+    const path = bubblePath(w, h, BUBBLE_CORNER, { x: tailX, up: tailUp, width: TAIL_W, height: TAIL_H })
     bubbleSvg.innerHTML =
-      '<path d="' + bubblePath(w, h, tailX, tailUp) + '" fill="#000" fill-opacity=".32" transform="translate(3,3)"/>' +
-      '<path d="' + bubblePath(w, h, tailX, tailUp) + '" fill="' + fill + '" stroke="#20232a" stroke-width="2"/>'
+      `<path d="${path}" fill="#000" fill-opacity="${FRAME_SHADOW_ALPHA}" transform="translate(${FRAME_SHADOW},${FRAME_SHADOW})"/>` +
+      `<path d="${path}" fill="${fill}" stroke="${FRAME_INK}" stroke-width="2"/>`
 
   }
 

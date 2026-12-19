@@ -62,13 +62,23 @@ import { createState } from './io/state.js'
   canvas.style.cssText = 'display:block;width:100%;height:100%;transition:transform .28s ease'
   host.appendChild(canvas)
 
-  // Keep the pixel terminal readable when the pet flips.
+  // The icon and status share a single centered, click-through row.
+  const statusEase = '320ms cubic-bezier(.34,1.56,.64,1)'
+  const statusRow = document.createElement('div')
+  statusRow.id = 'dsh-closure-pet-status-row'
+  statusRow.style.cssText = [
+    'position:absolute', 'left:50%', 'transform:translateX(-50%)',
+    'display:flex', 'align-items:center', 'justify-content:center', 'width:100%',
+  ].join(';')
+  host.appendChild(statusRow)
+  const badgeSlot = document.createElement('div')
+  badgeSlot.style.cssText = 'display:flex;justify-content:flex-end;flex:none;width:0;transition:width ' + statusEase
   const badge = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   badge.id = 'dsh-closure-pet-working'
-  badge.setAttribute('viewBox', '0 0 26 16')
+  badge.setAttribute('viewBox', '6 0 14 16')
   badge.setAttribute('shape-rendering', 'crispEdges')
   badge.setAttribute('aria-label', '工作中')
-  badge.style.cssText = 'display:none;position:absolute;left:2%;top:6%;width:18%;height:auto'
+  badge.style.cssText = 'display:none;flex:none;width:28px;height:32px'
   badge.innerHTML = `
     <path fill="#251f35" d="M7 0H19V1H20V14H19V15H17V16H9V15H7V14H6V1H7Z"/>
     <path fill="#ede7ff" d="M7 1H19V13H7Z"/>
@@ -76,19 +86,48 @@ import { createState } from './io/state.js'
     <path fill="#ff7790" d="M8 1H10V2H8Z M10 14H16V15H10Z"/>
     <path fill="#8af5ff" d="M9 5H11V6H12V7H13V8H12V9H11V10H9V9H10V8H11V7H10V6H9Z"/>
     <path fill="#fff4bd" d="M13 9H17V10H13Z"/>`
-  host.appendChild(badge)
   const status = document.createElement('div')
   status.id = 'dsh-closure-pet-status'
   status.hidden = true
   status.style.cssText = [
-    'position:absolute', 'top:60%', 'width:max-content', 'box-sizing:border-box',
-    'padding:5px 9px', 'background:#282536', 'border-left:3px solid currentColor',
-    'font-family:' + PET_FONT, 'line-height:1.4', 'white-space:pre', 'overflow:hidden', 'text-overflow:ellipsis',
+    'min-width:0', 'text-align:center', 'padding:6px 13px 9px 10px',
+    'transition:width ' + statusEase + ', height ' + statusEase,
+    'font-family:' + PET_FONT, 'line-height:1.25', 'white-space:pre', 'overflow:hidden', 'text-overflow:ellipsis',
   ].join(';')
-  host.appendChild(status)
+  const statusText = document.createElement('span')
+  statusText.style.cssText = 'display:block;width:max-content'
+  status.appendChild(statusText)
+  badgeSlot.appendChild(badge)
+  statusRow.append(badgeSlot, status)
   function refreshStatus() {
     status.style.fontSize = settings.statusFontSize + 'px'
     status.style.opacity = String(settings.statusOpacity)
+    const working = badge.style.display === 'block'
+    const slotWidth = working ? (status.hidden ? 28 : 33) : 0
+    badge.style.marginRight = status.hidden ? '0' : '5px'
+    badgeSlot.style.width = slotWidth + 'px'
+    if (!status.hidden) {
+      // Measure the unwrapped label independently of the animated frame.
+      const label = statusText.getBoundingClientRect()
+      const style = getComputedStyle(status)
+      const available = host.offsetWidth - slotWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      status.style.width = Math.max(0, Math.min(Math.ceil(label.width), available)) + 'px'
+      status.style.height = label.height + 'px'
+    }
+    // Reserve two rows for the whole task so tool updates never move the pet.
+    // Padding keeps the canvas at its original size while including the bar in snapping and bubble placement.
+    const space = !settings.statusOpacity ? 0 : !status.hidden ? Math.ceil(settings.statusFontSize * 2.5) + 17
+      : working ? 34 : 0
+    if (host.style.paddingBottom === space + 'px') return
+    const releasing = space < parseFloat(host.style.paddingBottom)
+    host.style.paddingBottom = space + 'px'
+    statusRow.style.height = Math.max(0, space - 2) + 'px'
+    statusRow.style.top = 'calc(100% - ' + (space - 2) + 'px)'
+    if (pet.pos && !dragApi?.isDragging()) {
+      if (releasing) host.style.transition = 'top 320ms cubic-bezier(.22,.8,.3,1), opacity .35s ease'
+      repositionForAnchor()
+      if (bubbleApi?.isShown()) bubbleApi.follow(350)
+    }
   }
   badge.lastElementChild.animate([{ opacity: 1 }, { opacity: 0 }], {
     duration: 520, direction: 'alternate', iterations: Infinity, easing: 'steps(2, jump-none)',
@@ -126,13 +165,13 @@ import { createState } from './io/state.js'
 
   // ————————————————————— 尺寸 / 相机 —————————————————————
   function layout() {
-    refreshStatus()
     if (!pet.skeleton) return
     var dpr = Math.min(window.devicePixelRatio || 1, 2)
     var cssW = Math.round(CANVAS_W * settings.size)
     var cssH = Math.round(cssW * (FRAME.h / FRAME.w))
     host.style.width = cssW + 'px'
     host.style.height = cssH + 'px'
+    refreshStatus()
     var cw = Math.round(cssW * dpr)
     var ch = Math.round(cssH * dpr)
     if (canvas.width !== cw) canvas.width = cw
@@ -166,7 +205,7 @@ import { createState } from './io/state.js'
 
   // ————————————————————— 位置 / 吸附 / 翻转 —————————————————————
   // 实现在 ui/layout.js（工厂）；这里解构出来，保持调用点不变。
-  var layoutUi = createLayout({ host, canvas, badge, status, settings, pet })
+  var layoutUi = createLayout({ host, canvas, settings, pet })
   var size = layoutUi.size
   var clampPos = layoutUi.clampPos
   var applyPosition = layoutUi.applyPosition
@@ -513,7 +552,7 @@ import { createState } from './io/state.js'
     size: size, pet: pet, resetPosition: resetPosition, preview: director.preview,
   })
   bubbleApi = createBubble({
-    standalone, status,
+    standalone, status, statusText, refreshStatus,
     getPetBounds: () => host.getBoundingClientRect(),
     getState: function () { return stateApi ? stateApi.getState() : null }, pet: pet, size: size, settings: settings, audio,
   })
@@ -523,6 +562,7 @@ import { createState } from './io/state.js'
   stateApi = createState({
     setWorking(active) {
       badge.style.display = active ? 'block' : 'none'
+      if (!window.closureCompanion?.clipOverlay) refreshStatus()
     },
     layers: layers, playOverlay: playOverlay, syncAnimation: syncAnimation,
     showBubble: showBubble, hideDialogue: bubbleApi.hideDialogue, refreshBubble: refreshBubble, playSound: playSound,
