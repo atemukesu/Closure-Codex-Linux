@@ -699,6 +699,7 @@ fn main() {
             set_runtime_setting,
             linked_state,
             launch_agent,
+            audio::play_sound,
             audio::play_voice,
             audio::stop_voice,
             audio::voice_volume,

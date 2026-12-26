@@ -22,6 +22,7 @@ window.closureCompanion = {
   getRuntimeSettings: () => invoke('runtime_settings'),
   setRuntimeSetting: (key, enabled) => invoke('set_runtime_setting', { key, enabled }).then(applyRuntimeSetting),
   launchAgent: agent => invoke('launch_agent', { agent }).then(applyRuntimeSetting),
+  playSound: (name, volume) => invoke('play_sound', { name, volume }),
   nativeVoice: {
     play: (language, id, volume, request) => invoke('play_voice', { language, id, volume, request: voiceEpoch + request }),
     stop: (request) => invoke('stop_voice', { request: voiceEpoch + request }),

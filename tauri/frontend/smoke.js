@@ -148,10 +148,15 @@ export async function smoke(pet, parameters, untouchedAtLoad) {
     'Settings panel text is missing Fusion Pixel')
   pet.closePanel()
   check(untouchedAtLoad, 'Smoke requires an untouched document')
-  const audio = createAudio(() => ({ voice: true, voiceVolume: 0, voiceLanguage: 'zh' }))
+  const audio = createAudio(() => ({ sound: true, volume: 0.011, voice: true, voiceVolume: 0, voiceLanguage: 'zh' }))
   let duration
   check(await audio.playVoice('a34', value => { duration = value }, true), 'Native voice could not start')
   check(duration > 500 && audio.getVoiceState()?.volume === 0, 'Native voice duration or mute setting is incorrect')
+  check(audio.getState().ctx === 'native', 'Expected native effects')
+  for (const name of ['coin', 'click', 'fail', 'turnfail', 'coin']) {
+    check(await audio.playSound(name), 'Native sound failed: ' + name)
+  }
+  check(audio.getVoiceState()?.volume === 0, 'Effects interrupted voice preview')
   audio.stopPreview()
   check(!audio.getVoiceState(), 'Native voice preview did not stop')
 

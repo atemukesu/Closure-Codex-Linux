@@ -132,7 +132,7 @@ Codex 的发送、停止按钮和思考强度条使用洋红色。空白输入�
 
 ### 技术结构
 
-- **Rust 宿主**使用 Tauri 3、CEF 和平台 API 管理透明窗、鼠标穿透和进程。Rust 使用 Rodio 与 Lewton 播放配音。联动和自启设置写入 `%LOCALAPPDATA%\ClosureCompanionTauri\profile.json`，外观与位置使用同目录下的 CEF 配置。[宿主入口](tauri/src/main.rs) · [设置读写](tauri/src/settings.rs)
+- **Rust 宿主**使用 Tauri 3、CEF 和平台 API 管理透明窗、鼠标穿透和进程。Rust 使用 Lewton 解码 Ogg Vorbis 音频，通过 Rodio 混合播放配音和音效，两者可独立调节音量。联动和自启设置写入 `%LOCALAPPDATA%\ClosureCompanionTauri\profile.json`，外观与位置使用同目录下的 CEF 配置。[宿主入口](tauri/src/main.rs) · [设置读写](tauri/src/settings.rs)
 - **桌宠前端**使用 HTML、CSS 和原生 JavaScript。Spine 动画优先用 WebGL，初始化不可用时切换到 Canvas 2D。Cargo 构建时，`build.rs` 把页面和素材组装进 `tauri/.generated/frontend/`，由 Tauri 嵌入 EXE。[构建脚本](tauri/build.rs) · [渲染入口](shared/companion/upstream/assets/src/main.js)
 - **任务与账户数据**由 Rust 汇总，再通过 Tauri 命令交给前端。CDP 调试端口仅绑定本机回环地址，连接前会核验端口归属及目标页面。Codex、WorkBuddy 和 Antigravity 的快照由 Rust 通过 CDP 直接读取。DSH 的启动助手通过 CDP 读取数据，再经 `%LOCALAPPDATA%\ClosureCompanion\bridges\dsh-cdp` 下的本地快照传给 Rust。Linux 的 Codex 和 OpenCode 通过只读 SQLite 读取任务状态。[联动状态](tauri/src/linked.rs) · [Codex 适配器](tauri/src/codex.rs) · [OpenCode 适配器](tauri/src/opencode.rs) · [WorkBuddy 适配器](tauri/src/workbuddy.rs) · [DSH 启动助手](themes/dsh/desktop.cjs) · [Antigravity 适配器](tauri/src/antigravity.rs)
 - **主题**由桌宠内置的 Node.js 启动器通过本机 Chrome DevTools Protocol（CDP）加载。WorkBuddy 和 DSH 启动时直接从内置源码组装脚本和 CSS，DSH 还会调用客户端原有的主题服务。[Codex 配色和样式](themes/codex/) · [WorkBuddy 主题源码](themes/workbuddy/src/) · [DSH 主题源码](themes/dsh/src/) · [Antigravity 主题源码](themes/antigravity/)

@@ -1,6 +1,6 @@
 // dsh-closure-pet — 音效
 //
-// 音频取自游戏内 autochess 皮肤的 UI 音效（无人声），转成 56k Opus。
+// Tauri 使用原生混音播放 Vorbis 音效，浏览器保留 Web Audio。
 // 浏览器自动播放策略：AudioContext 初始 suspended，首次点击时 resume。
 // 依赖注入：getSettings() 返回 { sound, volume }，避免模块直接耦合设置对象。
 
@@ -10,6 +10,7 @@ import { voiceLanguageFor } from './core/dialogue.js'
 var SOUND_FILES = ['click', 'fail', 'coin', 'turnfail']
 
 export function createAudio(getSettings) {
+  const nativeSound = window.closureCompanion?.playSound
   const nativeVoice = window.closureCompanion?.nativeVoice
   var audioCtx = null
   var soundBuffers = {}
@@ -25,6 +26,7 @@ export function createAudio(getSettings) {
   let voiceEndTimer
 
   function audioEnsure() {
+    if (nativeSound && nativeVoice) return null
     if (!audioCtx) {
       try {
         var Ctor = window.AudioContext || window.webkitAudioContext
@@ -38,7 +40,7 @@ export function createAudio(getSettings) {
   }
 
   function loadSounds() {
-    if (soundLoaded) return
+    if (nativeSound || soundLoaded) return
     soundLoaded = true
     var ctx = audioEnsure()
     if (!ctx) return
@@ -56,6 +58,12 @@ export function createAudio(getSettings) {
     var s = getSettings()
     if (!s.sound) return
     if (s.volume <= 0.01) return
+    if (nativeSound) {
+      return nativeSound(name, s.volume).then(() => true, error => {
+        console.error('Closure sound:', name, error)
+        return false
+      })
+    }
     var ctx = audioEnsure()
     if (!ctx) return
     var buf = soundBuffers[name]
@@ -184,7 +192,7 @@ export function createAudio(getSettings) {
     var s = getSettings()
     var out = {}
     Object.keys(soundBuffers).forEach(function (k) { out[k] = !!soundBuffers[k] })
-    return { loaded: out, ctx: audioCtx ? audioCtx.state : null, enabled: s.sound, volume: s.volume }
+    return { loaded: out, ctx: nativeSound ? 'native' : audioCtx?.state ?? null, enabled: s.sound, volume: s.volume }
   }
 
   return { ensure: audioEnsure, loadSounds, playSound, playVoice, stopVoice, stopPreview, setVoiceVolume, getVoiceState, getState }
